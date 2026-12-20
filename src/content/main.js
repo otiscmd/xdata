@@ -6,10 +6,64 @@
  */
 (() => {
   'use strict';
-  if (window.__xguruMain) return;
-  window.__xguruMain = true;
+  if (window.__xdataMain) return;
+  window.__xdataMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ } = window.XP;
+
+  /*
+   * 插件被重新加载/更新后，已打开页面里的旧脚本会失去扩展上下文，
+   * 之后每次读写 chrome.storage 都会抛 “Extension context invalidated”。
+   * 这里在定时器与未捕获错误中检测失效，失效后停掉所有定时器并移除面板，等用户刷新页面后由新脚本接管。
+   */
+  let ctxDead = false;
+  const liveTimers = new Set();
+  function ctxAlive() {
+    if (ctxDead) return false;
+    try { return Boolean(chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
+  }
+  function isCtxError(err) {
+    const msg = String((err && err.message) || err || '');
+    return /Extension context invalidated|context invalidated/i.test(msg);
+  }
+  function shutdownStaleScript() {
+    if (ctxDead) return;
+    ctxDead = true;
+    for (const id of liveTimers) window.clearInterval(id);
+    liveTimers.clear();
+    try {
+      const host = document.getElementById('xdata-root');
+      if (host) host.remove();
+      document.querySelectorAll('.xdata-vel-badge, [data-xdata-write-btn]').forEach((el) => el.remove());
+    } catch (e) { /* 页面可能已在卸载 */ }
+  }
+  // 本模块内的 setInterval 都经过这里：每次触发前先检查上下文是否还有效
+  const setInterval = (fn, ms, ...args) => {
+    const id = window.setInterval(() => {
+      if (!ctxAlive()) { shutdownStaleScript(); return; }
+      try {
+        const r = fn(...args);
+        if (r && typeof r.catch === 'function') r.catch((e) => { if (isCtxError(e)) shutdownStaleScript(); else throw e; });
+      } catch (e) {
+        if (isCtxError(e)) shutdownStaleScript(); else throw e;
+      }
+    }, ms);
+    liveTimers.add(id);
+    return id;
+  };
+  const clearInterval = (id) => { liveTimers.delete(id); window.clearInterval(id); };
+  window.addEventListener('unhandledrejection', (ev) => {
+    if (isCtxError(ev.reason) || (!ctxAlive() && ev.reason)) {
+      ev.preventDefault();
+      shutdownStaleScript();
+    }
+  });
+  window.addEventListener('error', (ev) => {
+    if (isCtxError(ev.error || ev.message)) {
+      ev.preventDefault();
+      shutdownStaleScript();
+    }
+  });
 
   function currentTz() {
     const lang = V && typeof V.resolveLang === 'function' ? V.resolveLang(settings && settings.lang) : 'zh';
@@ -33,45 +87,15 @@
   const ui = {
     collapsed: false,
     showSettings: false,
-    showPro: false,
     settingsTab: 'general',
     syncing: false,
     syncNote: '',
     exportNote: '',
-    dismissOnboard: false,
-    onboardModal: false,
-    dismissSpotlight: false,
-    celebrateModal: false,
-    celebrateStep: 'welcome',
-    celebratePersonaDraft: undefined,
     exposureModal: null,
     onSetupPage: false,
     radarSyncing: false,
-    bmSyncing: false,
-    bmSyncProgress: '',
-    bmDetailHandle: null,
-    bmFetchingHandle: null,
-    bmAddOpen: null,
-    bmAddError: '',
-    bmCandOpen: false,
-    bmStyleEditing: false,
-    bmStyleDraft: '',
-    bmStyleBusyHandle: null,
-    bmStyleError: '',
-    bmPackMode: null,
-    bmPackIncludeCards: true,
-    bmPackSelected: null,
-    bmPackInput: '',
-    bmPackUpdateCards: false,
-    bmPackNotice: '',
     aiKeyMasked: '',
-    proBusy: false,
-    proNote: '',
-    proErr: false,
     grokQuotaBusy: false,
-    formulaBusyKey: '',
-    formulaError: '',
-    formulaErrorKey: '',
     copilot: {
       open: false,
       reqId: 0,
@@ -81,10 +105,6 @@
       voiceHandle: '',
       generatedVoiceHandle: '',
       draftCache: {},
-      voiceSyncing: false,
-      quickVoiceOpen: false,
-      quickVoiceDraft: '',
-      quickVoiceError: '',
       contextLoading: false,
       contextPromise: null,
       contextAttempted: false,
@@ -107,7 +127,6 @@
       userEdited: false,
       personaOpen: false,
       personaDraft: null,
-      muteMenuOpen: false,
     },
     replyGuard: {
       peekOpen: false,
@@ -119,11 +138,6 @@
       sending: false,
       stopRequested: false,
       finished: false,
-      muteMenuOpen: false,
-      quickVoiceOpen: false,
-      quickVoiceDraft: '',
-      quickVoiceError: '',
-      voiceSyncing: false,
       items: [],
       filteredBlacklistCount: 0,
       totalUnreplied: 0,
@@ -283,6 +297,11 @@
     return null;
   }
 
+  /** 弹窗开关：设置页「弹窗控制」统一管理，未开启时一律不弹 */
+  function popupOn(key) {
+    return !!(settings && settings[key]);
+  }
+
   async function syncOnboardingState() {
     if (!handle || !acct || onboardingSyncLock) return;
     if (acct.analyticsLocked) return;
@@ -299,14 +318,7 @@
       }
       return;
     }
-    if (acct.onboardStarted && !acct.onboardCelebrated && hasOverview && hasContentSynced && hasOcr && !ui.celebrateModal) {
-      ui.celebrateModal = true;
-      ui.celebrateStep = 'welcome';
-      ui.celebratePersonaDraft = undefined;
-      ui.dismissSpotlight = true;
-      hideSpotlight();
-      logEvent('info', 'onboard.celebrate_show', { path: location.pathname });
-    }
+
   }
 
   async function setHandle(h, fromCache) {
@@ -324,8 +336,6 @@
     maybeFetchArticleTitles();
     render();
     setTimeout(checkAutoSync, 3000);
-    scheduleTopFormulaCheck(800);
-    maybeBootCloudSync();
   }
 
   function logArticleSkip(reason, extra) {
@@ -362,7 +372,7 @@
     pendingArticleKeys = missing.map((p) => prefix + (p.articleId || p.id));
     for (const k of pendingArticleKeys) articleFetchAttempted.add(k);
     logEvent('info', 'articles.fetch_start', { missing: missing.length, retry: articleWebpackRetries, path: location.pathname });
-    window.postMessage({ source: 'xguru:fetch-articles', userId: acct.userId || null, auth, tpl: articleTpl }, location.origin);
+    window.postMessage({ source: 'xdata:fetch-articles', userId: acct.userId || null, auth, tpl: articleTpl }, location.origin);
   }
 
   /* ---------- 采集：数据分析接口 ---------- */
@@ -584,9 +594,6 @@
     }
     await syncOnboardingState();
     renderSoon();
-    if (msg.op === 'contentPageQuery' || msg.op === 'UserArticlesTweets' || msg.op === 'ArticleEntitiesSlice') {
-      scheduleTopFormulaCheck(600);
-    }
   }
 
   function showSyncNote(text) {
@@ -669,7 +676,7 @@
     const id = ++syncSeq;
     const timeout = setTimeout(() => finishSync({ synced: [], failed: [{ op: 'timeout', status: 0 }] }), 20000);
     activeSync = { id, startedAt: now, timeout, reason, hadOcrReq: !!replayTemplates.ocrApi };
-    window.postMessage({ source: 'xguru:sync-req', id, templates: replayTemplates }, location.origin);
+    window.postMessage({ source: 'xdata:sync-req', id, templates: replayTemplates }, location.origin);
   }
 
   function checkAutoSync() {
@@ -688,12 +695,10 @@
     if (needOcrBackfill || now - lastCore >= intervalMs) triggerSync('auto');
   }
 
-  /* ---------- 热点雷达 & 对标账号同步与副驾出稿 ---------- */
+  /* ---------- 热点雷达同步与副驾出稿 ---------- */
 
   let radarSeq = 0;
   let activeRadarSync = null;
-  let bmSeq = 0;
-  const pendingBmFetches = new Map();
   let grokSeq = 0;
   const pendingGrokReqs = new Map();
   let grokQuotaSeq = 0;
@@ -731,7 +736,7 @@
         resolve(null);
       }, 10000);
       pendingGrokQuotaReqs.set(id, { timeout, resolve });
-      window.postMessage({ source: 'xguru:grok-quota-req', id }, location.origin);
+      window.postMessage({ source: 'xdata:grok-quota-req', id }, location.origin);
     });
   }
 
@@ -755,8 +760,10 @@
     const hasRateWarn = msg.rateRemaining != null && Number.isFinite(Number(msg.rateRemaining)) && Number(msg.rateRemaining) <= 2;
     if (!tweets.length && !msg.tpl && !hasRateWarn) return;
 
+    // 热点只在用户点「刷新热点」时更新：只收这次刷新请求的结果；X 页面自己加载的时间线（首页轮询、搜索、主页等）不再写入热点池
+    const fromRadarRefresh = Boolean(activeRadarSync && msg.fromReplay && (msg.op === 'HomeTimeline' || msg.op === 'HomeLatestTimeline'));
     acct = await S.update(handle, (a) => {
-      if (tweets.length) S.mergeRadarData(a, tweets, now);
+      if (tweets.length && fromRadarRefresh) S.mergeRadarData(a, tweets, now);
       S.updateRateLimit(a, msg.rateRemaining, msg.rateReset, 200, now);
       if (msg.tpl && (msg.op === 'HomeTimeline' || msg.op === 'HomeLatestTimeline')) {
         a.radarTemplates = Object.assign({}, a.radarTemplates, { [msg.op]: msg.tpl });
@@ -789,140 +796,25 @@
     }
   }
 
-  function triggerRadarSync(reason) {
+  /** 热点只在用户点击「刷新热点」时请求 */
+  function triggerRadarSync() {
     if (ui.radarSyncing || !handle || !acct || isRateLimited()) return;
     const rTpl = acct.radarTemplates || {};
     const op = rTpl.HomeTimeline ? 'HomeTimeline' : (rTpl.HomeLatestTimeline ? 'HomeLatestTimeline' : 'HomeTimeline');
     const tpl = rTpl[op] || null;
-    if (!tpl && reason === 'auto' && !HOME_PATH.test(location.pathname)) return;
     ui.radarSyncing = true;
     renderSoon();
     const id = ++radarSeq;
     const timeout = setTimeout(() => finishRadarSync({ ok: false, status: 0 }), 18000);
-    activeRadarSync = { id, reason, timeout };
+    activeRadarSync = { id, timeout };
     const targetLang = V.resolveLang(settings && settings.lang);
-    window.postMessage({ source: 'xguru:radar-sync-req', id, op, tpl, targetLang }, location.origin);
-  }
-
-  function checkRadarAutoSync() {
-    if (!handle || !acct || !settings || ui.radarSyncing || ui.showSettings) return;
-    if (document.visibilityState !== 'visible' || isRateLimited()) return;
-    const rTpl = acct.radarTemplates || {};
-    if (!rTpl.HomeTimeline && !rTpl.HomeLatestTimeline) return;
-    const now = Date.now();
-    const last = (acct.radar && (acct.radar.lastAutoSyncAt || acct.radar.updatedAt)) || 0;
-    if (now - last >= 15 * 60000) {
-      triggerRadarSync('auto');
-    }
-  }
-
-  function fetchBenchmarkOne(bmHandle) {
-    return new Promise((resolve) => {
-      if (!handle || !acct || !B || !bmHandle) return resolve({ ok: false });
-      const now = Date.now();
-      if (isRateLimited(now)) return resolve({ ok: false, rateLimited: true });
-      const bm = B.findBenchmark(acct, bmHandle);
-      const id = ++bmSeq;
-      ui.bmFetchingHandle = bmHandle;
-      renderSoon();
-      if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
-      const timeout = setTimeout(() => {
-        pendingBmFetches.delete(id);
-        if (ui.bmFetchingHandle && ui.bmFetchingHandle.toLowerCase() === bmHandle.toLowerCase()) {
-          ui.bmFetchingHandle = null;
-        }
-        renderSoon();
-        if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
-        resolve({ ok: false, status: 0 });
-      }, 20000);
-      pendingBmFetches.set(id, { resolve, timeout, handle: bmHandle });
-      const targetLang = V.resolveLang(settings && settings.lang);
-      window.postMessage({
-        source: 'xguru:bm-fetch-req',
-        id,
-        handle: bmHandle,
-        userId: (bm && bm.userId) || '',
-        templates: acct.gqlTemplates || {},
-        targetLang,
-      }, location.origin);
-    });
-  }
-
-  async function handleBmFetchDone(msg) {
-    const req = pendingBmFetches.get(msg.id);
-    if (!req) return;
-    clearTimeout(req.timeout);
-    pendingBmFetches.delete(msg.id);
-    if (ui.bmFetchingHandle && ui.bmFetchingHandle.toLowerCase() === String(req.handle).toLowerCase()) {
-      ui.bmFetchingHandle = null;
-    }
-    const now = Date.now();
-    if (handle && acct && B) {
-      let tweets = null;
-      if (msg.ok && msg.tweetsBody && R) {
-        try {
-          tweets = R.extractTimelineTweets(JSON.parse(msg.tweetsBody));
-        } catch (e) { tweets = []; }
-      }
-      acct = await S.update(handle, (a) => {
-        S.updateRateLimit(a, msg.rateRemaining, msg.rateReset, msg.status, now);
-        if (msg.profile) B.mergeBenchmarkProfile(a, req.handle, msg.profile, now);
-        if (Array.isArray(tweets)) B.mergeBenchmarkTweets(a, req.handle, tweets, now);
-        else if (!msg.ok) {
-          const target = B.findBenchmark(a, req.handle);
-          if (target) {
-            target.lastError = msg.status === 429
-              ? V.L('已触发 X 限流保护，稍后将自动恢复同步', 'Rate limited by X, cooling down')
-              : (msg.error || V.L('拉取失败，请稍后重试', 'Fetch failed, please retry'));
-          }
-        }
-      });
-    }
-    renderSoon();
-    if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
-    req.resolve(msg);
-  }
-
-  async function syncBenchmarkBatch(targets) {
-    if (ui.bmSyncing || !targets.length || isRateLimited()) return;
-    ui.bmSyncing = true;
-    const now0 = Date.now();
-    if (handle && acct) {
-      acct = await S.update(handle, (a) => {
-        B.ensureBenchmarksState(a).lastAutoSyncAt = now0;
-      });
-    }
-    for (let i = 0; i < targets.length; i++) {
-      if (isRateLimited()) break;
-      const bm = targets[i];
-      ui.bmSyncProgress = V.L(`同步中 ${i + 1}/${targets.length}`, `Syncing ${i + 1}/${targets.length}`);
-      renderSoon();
-      await fetchBenchmarkOne(bm.handle);
-      if (i < targets.length - 1 && !isRateLimited()) {
-        await new Promise((r) => setTimeout(r, 2500));
-      }
-    }
-    ui.bmSyncing = false;
-    ui.bmSyncProgress = '';
-    renderSoon();
-  }
-
-  function checkBenchmarkAutoSync() {
-    if (!handle || !acct || !settings || !B || ui.bmSyncing || ui.showSettings) return;
-    if (document.visibilityState !== 'visible' || isRateLimited()) return;
-    const bms = acct.benchmarks && Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list : [];
-    if (!bms.length) return;
-    const now = Date.now();
-    const lastAuto = (acct.benchmarks && acct.benchmarks.lastAutoSyncAt) || 0;
-    if (now - lastAuto < 10 * 60000) return;
-    const stale = B.pickNextStaleBenchmarks(acct, now, { staleMs: 60 * 60000, maxCount: 2 });
-    if (stale.length) syncBenchmarkBatch(stale);
+    window.postMessage({ source: 'xdata:radar-sync-req', id, op, tpl, targetLang }, location.origin);
   }
 
   async function maybeTriggerAutoPeek() {
     if (!handle || !acct || !settings || !C) return;
     if (!HOME_PATH.test(location.pathname)) return;
-    if (ui.collapsed || ui.showSettings || ui.onboardModal || ui.celebrateModal || ui.exposureModal) return;
+    if (ui.collapsed || ui.showSettings || ui.exposureModal) return;
     if (ui.copilot && ui.copilot.open) return;
     const now = Date.now();
     const tz = currentTz();
@@ -939,8 +831,6 @@
   const TWEET_META_CACHE_MAX = 400;
   const FEED_METRICS_CACHE_MAX = 1500;
   const feedMetricsCache = new Map();
-  const BREAKDOWN_CACHE_MAX = 60;
-  const breakdownCache = new Map();
 
   function recordFeedMetrics(tweets) {
     if (!Array.isArray(tweets) || !tweets.length) return false;
@@ -1050,7 +940,7 @@
       pendingTweetCtxReqs.set(id, { resolve, timeout });
       const targetLang = V.resolveLang(settings && settings.lang);
       window.postMessage({
-        source: 'xguru:tweet-ctx-req',
+        source: 'xdata:tweet-ctx-req',
         id,
         tweetId: tweetId ? String(tweetId) : '',
         parentTweetId: parentTweetId ? String(parentTweetId) : '',
@@ -1133,16 +1023,6 @@
     else renderCopilotPortal();
   }
 
-  function resolveInitialVoiceHandle(requestedVoice) {
-    const bms = (acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list : [];
-    const cand = requestedVoice != null
-      ? String(requestedVoice).replace(/^@+/, '').trim()
-      : String((settings && settings.copilotVoiceHandle) || '').replace(/^@+/, '').trim();
-    if (!cand) return '';
-    const hit = bms.find((b) => b && String(b.handle || '').toLowerCase() === cand.toLowerCase());
-    return hit ? hit.handle : '';
-  }
-
   function focusTopicInputAtEnd() {
     const scope = copilotShadow || shadow;
     const inp = scope && scope.querySelector('.cp-topic-inp');
@@ -1160,10 +1040,9 @@
     const o = opts || {};
     const mode = (o.mode === 'reply' || srcObj.isReply) ? 'reply' : 'post';
     const freeWrite = Boolean(o.freeWrite);
-    const voiceHandle = resolveInitialVoiceHandle(o.voiceHandle);
     const tpl = templateId || (mode === 'reply'
       ? ((settings && settings.copilotReplyTemplate) || 'witty')
-      : (voiceHandle ? 'voice_native' : ((settings && settings.copilotTemplate) || 'contrarian')));
+      : ((settings && settings.copilotTemplate) || 'contrarian'));
     const initTopic = o.topic != null
       ? (typeof C.normalizeTopic === 'function' ? C.normalizeTopic(o.topic) : String(o.topic || '').replace(/\s+/g, ' ').trim())
       : '';
@@ -1174,18 +1053,13 @@
       open: true,
       mode,
       freeWrite,
-      fromBreakdown: Boolean(o.fromBreakdown),
       replyTargetEl: o.replyTargetEl || null,
       inlineComposerEl: o.inlineComposerEl || null,
       reqId: 0,
       source: srcObj,
-      voiceHandle,
+      voiceHandle: '',
       generatedVoiceHandle: '',
       draftCache: {},
-      voiceSyncing: false,
-      quickVoiceOpen: false,
-      quickVoiceDraft: '',
-      quickVoiceError: '',
       contextLoading: false,
       contextPromise: null,
       contextAttempted: false,
@@ -1209,7 +1083,6 @@
       userEdited: false,
       personaOpen: false,
       personaDraft: null,
-      muteMenuOpen: false,
     };
     renderSoon();
     if (!isPanelAllowed() || !handle || !acct || !settings) {
@@ -1218,148 +1091,9 @@
     if (mode === 'reply' && srcObj.id) {
       ui.copilot.contextPromise = ensureReplyThreadContext(ui.copilot);
     }
-    if (freeWrite && voiceHandle && B) {
-      const bm = B.findBenchmark(acct, voiceHandle);
-      if (bm && (!Array.isArray(bm.posts) || !bm.posts.length || !B.isCacheFresh(bm, Date.now())) && !isRateLimited()) {
-        fetchBenchmarkOne(bm.handle);
-      }
-    }
-    if ((freeWrite || o.fromBreakdown) && typeof requestAnimationFrame === 'function') {
+    if (freeWrite && typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => focusTopicInputAtEnd());
     }
-    if (!settings || settings.aiProvider !== 'openai-compatible' && settings.aiProvider !== 'xguru-pro') {
-      refreshGrokQuota(false);
-    }
-  }
-
-  function openBreakdownForSource(srcObj, insight) {
-    if (!srcObj || !C) return;
-    const tid = srcObj.id ? String(srcObj.id) : '';
-    const cached = tid ? breakdownCache.get(tid) : null;
-    ui.copilot = {
-      open: true,
-      mode: 'breakdown',
-      freeWrite: false,
-      fromBreakdown: false,
-      replyTargetEl: null,
-      inlineComposerEl: null,
-      reqId: 0,
-      source: Object.assign({}, srcObj, { sourceType: srcObj.sourceType || 'timeline' }),
-      insight: insight || null,
-      breakdown: cached ? Object.assign({}, cached) : null,
-      voiceHandle: '',
-      generatedVoiceHandle: '',
-      draftCache: {},
-      voiceSyncing: false,
-      quickVoiceOpen: false,
-      quickVoiceDraft: '',
-      quickVoiceError: '',
-      contextLoading: false,
-      contextPromise: null,
-      contextAttempted: false,
-      templateId: (settings && settings.copilotTemplate) || 'contrarian',
-      generatedTemplateId: '',
-      idea: '',
-      generatedIdea: '',
-      topic: '',
-      generatedTopic: '',
-      loading: !cached,
-      text: '',
-      drafts: [],
-      angles: [],
-      draftIdx: 0,
-      reason: '',
-      error: '',
-      needWarmup: false,
-      fillNote: '',
-      fillNoteKind: '',
-      publishing: false,
-      userEdited: false,
-      personaOpen: false,
-      personaDraft: null,
-      muteMenuOpen: false,
-    };
-    renderSoon();
-    if (!isPanelAllowed() || !handle || !acct || !settings) {
-      renderCopilotPortal();
-    }
-    if (!cached) generateCopilotBreakdown(false);
-    if (!settings || (settings.aiProvider !== 'openai-compatible' && settings.aiProvider !== 'xguru-pro')) {
-      refreshGrokQuota(false);
-    }
-  }
-
-  async function generateCopilotBreakdown(forceRegen) {
-    if (!ui.copilot || !ui.copilot.open || ui.copilot.mode !== 'breakdown' || !C) return;
-    const cp = ui.copilot;
-    const tid = cp.source && cp.source.id ? String(cp.source.id) : '';
-    if (!forceRegen && tid && breakdownCache.has(tid)) {
-      cp.breakdown = Object.assign({}, breakdownCache.get(tid));
-      cp.loading = false;
-      cp.error = '';
-      renderCopilotUi();
-      return;
-    }
-    const lang = V.resolveLang(settings && settings.lang);
-    const reqId = ++copilotReqSeq;
-    cp.reqId = reqId;
-    cp.loading = true;
-    cp.error = '';
-    cp.needWarmup = false;
-    cp.fillNote = '';
-    cp.fillNoteKind = '';
-    cp.breakdown = null;
-    renderCopilotUi();
-
-    const prompt = C.buildBreakdownPrompt({
-      sourceTweet: cp.source,
-      insight: cp.insight,
-      lang,
-    });
-    const res = await callAiProvider(prompt, {
-      timeoutMs: 45000,
-      onProgress: (partialText) => {
-        if (!ui.copilot || ui.copilot.reqId !== reqId || ui.copilot.mode !== 'breakdown' || !C) return;
-        const parsed = C.parseBreakdownResponse(partialText);
-        if (parsed && (parsed.hook || parsed.why || parsed.formula || parsed.reuse || parsed.raw)) {
-          ui.copilot.breakdown = parsed;
-        }
-      },
-    });
-    if (!ui.copilot || ui.copilot.reqId !== reqId || ui.copilot.mode !== 'breakdown' || !C) return;
-    ui.copilot.loading = false;
-    if (!res || !res.ok) {
-      ui.copilot.error = (res && res.error) || V.L('拆解失败，请稍后重试', 'Breakdown failed, please retry');
-      ui.copilot.needWarmup = Boolean(res && res.needWarmup);
-    } else {
-      const parsed = C.parseBreakdownResponse(res.text);
-      if (!parsed || (!parsed.hook && !parsed.why && !parsed.formula && !parsed.reuse && !parsed.raw)) {
-        ui.copilot.error = V.L('未能解析出拆解内容，请点重试', 'Could not parse breakdown, please retry');
-      } else {
-        ui.copilot.breakdown = parsed;
-        if (tid) {
-          if (breakdownCache.has(tid)) breakdownCache.delete(tid);
-          breakdownCache.set(tid, Object.assign({}, parsed));
-          while (breakdownCache.size > BREAKDOWN_CACHE_MAX) {
-            const oldestKey = breakdownCache.keys().next().value;
-            if (oldestKey === undefined) break;
-            breakdownCache.delete(oldestKey);
-          }
-        }
-      }
-    }
-    renderCopilotUi();
-  }
-
-  function formatBreakdownCopyText(bd) {
-    if (!bd) return '';
-    const parts = [];
-    if (bd.hook) parts.push(`${V.L('🎣 开头钩子', '🎣 Opening Hook')}\n${bd.hook}`);
-    if (bd.why) parts.push(`${V.L('🔥 爆点归因', '🔥 Why It Works')}\n${bd.why}`);
-    if (bd.formula) parts.push(`${V.L('📐 结构公式', '📐 Formula')}\n${bd.formula}`);
-    if (bd.reuse) parts.push(`${V.L('✨ 可复用切入', '✨ Reusable Angle')}\n${bd.reuse}`);
-    if (!parts.length && bd.raw) parts.push(bd.raw);
-    return parts.join('\n\n');
   }
 
   let rgFetchSeq = 0;
@@ -1380,7 +1114,7 @@
       pendingRgFetchReqs.set(id, { resolve, timeout });
       const targetLang = V.resolveLang(settings && settings.lang);
       window.postMessage({
-        source: 'xguru:reply-guard-fetch-req',
+        source: 'xdata:reply-guard-fetch-req',
         id,
         templates: (acct && acct.gqlTemplates) || {},
         targetLang,
@@ -1398,7 +1132,7 @@
       pendingRgSendReqs.set(id, { resolve, timeout });
       const targetLang = V.resolveLang(settings && settings.lang);
       window.postMessage({
-        source: 'xguru:reply-guard-send-req',
+        source: 'xdata:reply-guard-send-req',
         id,
         replyToId: String(replyToId || ''),
         text: String(text || ''),
@@ -1410,7 +1144,6 @@
   const sharedAiBrain = AB && typeof AB.createBrain === 'function'
     ? AB.createBrain({
       getSettings: () => settings || S.DEFAULT_SETTINGS,
-      loadProToken: () => (S.loadProToken ? S.loadProToken() : Promise.resolve('')),
       loadAiKey: () => (S.loadAiKey ? S.loadAiKey() : Promise.resolve('')),
       sendRuntimeMessage: (msg) => new Promise((resolve) => {
         if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
@@ -1433,7 +1166,7 @@
           onProgress: o && typeof o.onProgress === 'function' ? o.onProgress : null,
           resolve,
         });
-        window.postMessage({ source: 'xguru:grok-req', id, prompt, temporaryChat: true }, location.origin);
+        window.postMessage({ source: 'xdata:grok-req', id, prompt, temporaryChat: true }, location.origin);
       }),
       L: (...args) => V.L(...args),
     })
@@ -1499,399 +1232,6 @@
     return true;
   }
 
-  async function switchCopilotVoice(rawHandle, opts) {
-    if (!ui.copilot || ui.copilot.loading) return;
-    const o = opts || {};
-    const cp = ui.copilot;
-    cacheCurrentCopilotDraft();
-    const cleanHandle = rawHandle ? resolveInitialVoiceHandle(rawHandle) : '';
-    cp.voiceHandle = cleanHandle;
-    cp.quickVoiceError = '';
-    if (!o.keepQuickOpen) cp.quickVoiceOpen = false;
-    const isReplyMode = cp.mode === 'reply' || Boolean(cp.source && cp.source.isReply);
-    if (!isReplyMode) {
-      if (!cleanHandle && cp.templateId === 'voice_native') {
-        cp.templateId = (settings && settings.copilotTemplate) || 'contrarian';
-      } else if (cleanHandle && !cp.generatedTemplateId) {
-        cp.templateId = 'voice_native';
-      }
-    }
-    tryRestoreCachedDraft();
-    settings = await S.saveSettings({ copilotVoiceHandle: cleanHandle });
-    renderCopilotUi();
-    if (cleanHandle && B) {
-      const bm = B.findBenchmark(acct, cleanHandle);
-      if (bm && (!Array.isArray(bm.posts) || !bm.posts.length || !B.isCacheFresh(bm, Date.now())) && !isRateLimited() && ui.bmFetchingHandle !== bm.handle) {
-        fetchBenchmarkOne(bm.handle);
-      }
-    }
-  }
-
-  async function extractStyleCardForBenchmark(bmHandle) {
-    if (!handle || !acct || !B || !C || !bmHandle || ui.bmStyleBusyHandle) return;
-    let bm = B.findBenchmark(acct, bmHandle);
-    if (!bm) return;
-    ui.bmStyleBusyHandle = bm.handle;
-    ui.bmStyleError = '';
-    renderSoon();
-    renderCopilotPortal();
-    if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
-    if ((!Array.isArray(bm.posts) || !bm.posts.length) && !isRateLimited()) {
-      await fetchBenchmarkOne(bm.handle);
-      bm = B.findBenchmark(acct, bm.handle);
-    }
-    const samplePack = bm ? B.extractBenchmarkVoiceSamples(bm, { now: Date.now() }) : null;
-    if (!samplePack || !samplePack.samples.length) {
-      ui.bmStyleBusyHandle = null;
-      ui.bmStyleError = (bm && bm.lastError) || V.L('暂无足够近期推文，请先刷新该账号后再试', 'Not enough recent posts — refresh first');
-      renderSoon();
-      renderCopilotPortal();
-      if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
-      return;
-    }
-    const lang = V.resolveLang(settings && settings.lang);
-    const prompt = C.buildStyleCardPrompt(bm, samplePack, lang);
-    const res = await callAiProvider(prompt, { timeoutMs: 45000 });
-    ui.bmStyleBusyHandle = null;
-    if (!res || !res.ok) {
-      ui.bmStyleError = (res && res.error) || V.L('风格卡提炼失败，请稍后重试', 'Style card extraction failed');
-    } else {
-      const cardText = C.parseStyleCardResponse(res.text);
-      if (!cardText) {
-        ui.bmStyleError = V.L('未能解析出有效风格卡，请重试', 'Could not parse style card, please retry');
-      } else {
-        acct = await S.update(handle, (a) => {
-          B.saveBenchmarkStyleCard(a, bm.handle, cardText, {
-            now: Date.now(),
-            sampleCount: samplePack.samples.length,
-            isEdited: false,
-          });
-        });
-        ui.bmStyleError = '';
-        scheduleAutoCloudSync();
-      }
-    }
-    renderSoon();
-    renderCopilotPortal();
-    if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
-  }
-
-  const formulaFailUntil = new Map();
-  let formulaDebounceTimer = 0;
-
-  let proAutoSyncTimer = 0;
-  let lastAutoCloudPushAt = 0;
-  let proBootSyncDone = false;
-
-  function buildProSyncPayload() {
-    if (!acct) return null;
-    const bms = (acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list.slice(0, 60) : [];
-    return {
-      handle: acct.handle || '',
-      benchmarks: bms.map((item) => ({
-        handle: item.handle,
-        name: item.name,
-        avatar: item.avatar,
-        track: item.track,
-        addedAt: item.addedAt,
-        styleCard: item.styleCard || null,
-      })),
-      settings: {
-        copilotPersona: (settings && settings.copilotPersona) || '',
-        copilotVoiceHandle: (settings && settings.copilotVoiceHandle) || '',
-        copilotTemplate: (settings && settings.copilotTemplate) || 'contrarian',
-        copilotReplyTemplate: (settings && settings.copilotReplyTemplate) || 'witty',
-      },
-    };
-  }
-
-  function runProCloudPush({ silent = false } = {}) {
-    return new Promise(async (resolve) => {
-      if (!S.loadProToken || !acct) return resolve(false);
-      const token = await S.loadProToken();
-      if (!token) return resolve(false);
-      const payload = buildProSyncPayload();
-      if (!payload) return resolve(false);
-      ui.proSyncing = true;
-      if (!silent) {
-        ui.proBusy = true;
-        ui.proErr = false;
-        ui.proNote = '';
-      }
-      renderSoon();
-      chrome.runtime.sendMessage({ type: 'xguru:pro-sync-push', token, payload }, async (res) => {
-        ui.proSyncing = false;
-        if (!silent) ui.proBusy = false;
-        if (!res || !res.ok || !res.data) {
-          if (!silent) {
-            ui.proErr = true;
-            ui.proNote = (res && res.error) || V.L('云端备份失败，请稍后重试', 'Cloud backup failed');
-          }
-          renderSoon();
-          return resolve(false);
-        }
-        lastAutoCloudPushAt = Date.now();
-        settings = await S.saveSettings({ proSyncedAt: res.data.updatedAt || new Date().toISOString() });
-        if (!silent) {
-          ui.proErr = false;
-          ui.proNote = V.L(`已备份 ${res.data.count || 0} 个对标分身与设置到云端`, `Backed up ${res.data.count || 0} benchmarks & settings`);
-        }
-        renderSoon();
-        resolve(true);
-      });
-    });
-  }
-
-  function runProCloudPull({ silent = false, prefixNote = '' } = {}) {
-    return new Promise(async (resolve) => {
-      if (!S.loadProToken || !B || !handle || !acct) return resolve(false);
-      const token = await S.loadProToken();
-      if (!token) return resolve(false);
-      ui.proSyncing = true;
-      if (!silent) {
-        ui.proBusy = true;
-        ui.proErr = false;
-        ui.proNote = '';
-      }
-      renderSoon();
-      chrome.runtime.sendMessage({ type: 'xguru:pro-sync-pull', token }, async (res) => {
-        ui.proSyncing = false;
-        if (!silent) ui.proBusy = false;
-        if (!res || !res.ok || !res.data || !res.data.data) {
-          if (!silent) {
-            ui.proErr = true;
-            ui.proNote = (res && res.error) || V.L('云端暂无备份记录', 'No cloud backup found yet');
-          }
-          renderSoon();
-          return resolve(false);
-        }
-        const remote = res.data.data;
-        const now = Date.now();
-        let restored = 0;
-        acct = await S.update(handle, (a) => {
-          for (const rb of (remote.benchmarks || [])) {
-            if (!rb || !rb.handle) continue;
-            B.addBenchmark(a, { handle: rb.handle, name: rb.name, avatar: rb.avatar, track: rb.track }, rb.addedAt || now);
-            if (rb.styleCard && rb.styleCard.text) {
-              const cur = B.findBenchmark(a, rb.handle);
-              if (!cur || !cur.styleCard || !cur.styleCard.text) {
-                B.saveBenchmarkStyleCard(a, rb.handle, rb.styleCard.text, { now, model: rb.styleCard.model || 'sync' });
-              }
-            }
-            restored++;
-          }
-        });
-        if (remote.settings && typeof remote.settings === 'object') {
-          settings = await S.saveSettings({
-            copilotPersona: remote.settings.copilotPersona || settings.copilotPersona || '',
-            copilotVoiceHandle: remote.settings.copilotVoiceHandle || settings.copilotVoiceHandle || '',
-            copilotTemplate: remote.settings.copilotTemplate || settings.copilotTemplate || 'contrarian',
-            copilotReplyTemplate: remote.settings.copilotReplyTemplate || settings.copilotReplyTemplate || 'witty',
-            proSyncedAt: remote.updatedAt || new Date().toISOString(),
-          });
-        } else {
-          settings = await S.saveSettings({ proSyncedAt: remote.updatedAt || new Date().toISOString() });
-        }
-        if (!silent) {
-          ui.proErr = false;
-          ui.proNote = prefixNote
-            ? `${prefixNote}（${V.L(`${restored} 个对标分身与设置`, `${restored} benchmarks & settings`)}）`
-            : V.L(`已从云端恢复 ${restored} 个对标分身与写作设置`, `Restored ${restored} benchmarks & settings`);
-        }
-        renderSoon();
-        resolve(true);
-      });
-    });
-  }
-
-  function scheduleAutoCloudSync(delayMs = 15000) {
-    if (!settings || !settings.proActive || !S.loadProToken || !acct) return;
-    clearTimeout(proAutoSyncTimer);
-    const wait = Math.max(delayMs, lastAutoCloudPushAt ? Math.max(0, 90000 - (Date.now() - lastAutoCloudPushAt)) : 0);
-    proAutoSyncTimer = setTimeout(() => {
-      proAutoSyncTimer = 0;
-      if (settings && settings.proActive) runProCloudPush({ silent: true });
-    }, wait);
-  }
-
-  function maybeBootCloudSync() {
-    if (proBootSyncDone || !settings || !settings.proActive || !acct || !handle) return;
-    proBootSyncDone = true;
-    const localCount = (acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list.length : 0;
-    if (localCount === 0) {
-      setTimeout(() => runProCloudPull({ silent: true }), 2200);
-      return;
-    }
-    const lastMs = settings.proSyncedAt ? Date.parse(settings.proSyncedAt) : 0;
-    if (!lastMs || Date.now() - lastMs > 30 * 60000) {
-      scheduleAutoCloudSync(4500);
-    }
-  }
-
-  async function loadOfficialPacksCatalog({ force = false } = {}) {
-    const isPro = Boolean(settings && settings.proActive);
-    const wantMode = isPro ? 'pro' : 'preview';
-    if (!force && Array.isArray(ui.officialPacks) && ui.officialPacks.length && ui.officialPacksMode === wantMode) {
-      return ui.officialPacks;
-    }
-    ui.officialPacksLoading = true;
-    ui.officialPacksError = '';
-    renderSoon();
-    const token = isPro && S.loadProToken ? await S.loadProToken() : '';
-    if (isPro && token) {
-      return new Promise((resolve) => {
-        chrome.runtime.sendMessage({ type: 'xguru:pro-packs-list', token }, (res) => {
-          ui.officialPacksLoading = false;
-          if (res && res.ok && res.data && Array.isArray(res.data.packs)) {
-            ui.officialPacks = res.data.packs;
-            ui.officialPacksVersion = res.data.version || '';
-            ui.officialPacksMode = 'pro';
-            ui.officialPacksError = '';
-            renderSoon();
-            resolve(ui.officialPacks);
-            return;
-          }
-          if (res && (res.status === 401 || res.status === 403)) {
-            chrome.runtime.sendMessage({ type: 'xguru:packs-preview' }, (prevRes) => {
-              if (prevRes && prevRes.ok && prevRes.data && Array.isArray(prevRes.data.packs)) {
-                ui.officialPacks = prevRes.data.packs;
-                ui.officialPacksVersion = prevRes.data.version || '';
-                ui.officialPacksMode = 'preview';
-              } else {
-                ui.officialPacksError = (res && res.error) || V.L('拉取官方分身包失败', 'Failed to load curated packs');
-              }
-              renderSoon();
-              resolve(ui.officialPacks || []);
-            });
-            return;
-          }
-          ui.officialPacksError = (res && res.error) || V.L('拉取官方分身包失败，请稍后重试', 'Failed to load curated packs');
-          renderSoon();
-          resolve([]);
-        });
-      });
-    }
-    return new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type: 'xguru:packs-preview' }, (res) => {
-        ui.officialPacksLoading = false;
-        if (!res || !res.ok || !res.data || !Array.isArray(res.data.packs)) {
-          ui.officialPacksError = (res && res.error) || V.L('拉取官方分身包预览失败', 'Failed to load curated packs preview');
-          renderSoon();
-          return resolve([]);
-        }
-        ui.officialPacks = res.data.packs;
-        ui.officialPacksVersion = res.data.version || '';
-        ui.officialPacksMode = 'preview';
-        ui.officialPacksError = '';
-        renderSoon();
-        resolve(ui.officialPacks);
-      });
-    });
-  }
-
-  function isAiProviderAutoReady() {
-    const provider = (settings && settings.aiProvider) || 'x-grok';
-    if (provider === 'xguru-pro') return !!(settings && settings.proActive);
-    if (provider === 'openai-compatible') return Boolean(String((settings && settings.aiBaseUrl) || '').trim());
-    return true;
-  }
-
-  function scheduleTopFormulaCheck(delayMs) {
-    clearTimeout(formulaDebounceTimer);
-    formulaDebounceTimer = setTimeout(() => {
-      formulaDebounceTimer = 0;
-      maybeRefreshTopFormula({ force: false });
-    }, Number.isFinite(delayMs) ? delayMs : 600);
-  }
-
-  async function maybeRefreshTopFormula(opts) {
-    const o = opts || {};
-    const force = !!o.force;
-    if (!handle || !acct || !settings || !C || !S || !isPanelAllowed()) return;
-    if (ui.formulaBusyKey) return;
-    if (!force) {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (ui.collapsed || ui.showSettings || ui.showPro || ui.onboardModal || ui.celebrateModal || ui.exposureModal) return;
-      if ((settings.panelTab || 'me') !== 'me' || acct.analyticsLocked) return;
-      if (!isAiProviderAutoReady()) return;
-    }
-
-    const now = Date.now();
-    const m = V.buildModel(acct, settings, now);
-    const sliceKey = m.topFormulaKey;
-    const decision = C.shouldRefreshTopFormula({
-      entry: m.aiFormula,
-      topSig: m.topFormulaSig,
-      topCount: m.top.length,
-      now,
-      force,
-    });
-    if (!decision.refresh) return;
-    if (!force) {
-      const until = formulaFailUntil.get(sliceKey) || 0;
-      if (now < until) return;
-    }
-
-    ui.formulaBusyKey = sliceKey;
-    ui.formulaError = '';
-    ui.formulaErrorKey = '';
-    renderSoon();
-
-    const prompt = C.buildTopFormulaPrompt({
-      topPosts: m.top,
-      statsFacts: m.insights,
-      kind: settings.tab,
-      rangeDays: settings.range,
-      sortBy: settings.sortBy,
-      lang: m.lang,
-      tz: m.tz || currentTz(),
-    });
-
-    const provider = (settings && settings.aiProvider) || 'x-grok';
-    const res = await callAiProvider(prompt, { timeoutMs: 45000 });
-    if (ui.formulaBusyKey === sliceKey) ui.formulaBusyKey = '';
-
-    if (!res || !res.ok) {
-      if (force) {
-        ui.formulaError = (res && res.error) || V.L('AI 解读失败，请稍后重试', 'AI analysis failed — please retry');
-        ui.formulaErrorKey = sliceKey;
-      } else {
-        formulaFailUntil.set(sliceKey, Date.now() + 30 * 60000);
-      }
-      logEvent('warn', 'formula.err', { sliceKey, provider, force, error: (res && res.error) || 'unknown' });
-      renderSoon();
-      return;
-    }
-
-    const parsed = C.parseTopFormulaResponse(res.text);
-    if (!parsed || !parsed.bullets.length) {
-      if (force) {
-        ui.formulaError = V.L('未能解析出有效公式，请重试', 'Could not parse formula — please retry');
-        ui.formulaErrorKey = sliceKey;
-      } else {
-        formulaFailUntil.set(sliceKey, Date.now() + 30 * 60000);
-      }
-      logEvent('warn', 'formula.parse_empty', { sliceKey, provider, force });
-      renderSoon();
-      return;
-    }
-
-    formulaFailUntil.delete(sliceKey);
-    const savedAt = Date.now();
-    acct = await S.update(handle, (a) => {
-      S.saveTopFormula(a, sliceKey, {
-        v: C.TOP_FORMULA_VERSION || 2,
-        bullets: parsed.bullets,
-        topics: parsed.topics || [],
-        topSig: m.topFormulaSig,
-        updatedAt: savedAt,
-        provider,
-      });
-    });
-    logEvent('info', 'formula.ok', { sliceKey, provider, reason: decision.reason, force, count: parsed.bullets.length, topics: (parsed.topics || []).length });
-    renderSoon();
-  }
-
   async function generateCopilotDraft(angleHint) {
     if (!ui.copilot || !ui.copilot.open || !C) return;
     const cp = ui.copilot;
@@ -1904,7 +1244,7 @@
       ? C.normalizeTopic(cp.topic)
       : String(cp.topic || '').replace(/\s+/g, ' ').trim();
     const isReplyMode = cp.mode === 'reply' || Boolean(cp.source && cp.source.isReply);
-    if (!isReplyMode && (cp.fromBreakdown || cp.freeWrite) && !topicClean) {
+    if (!isReplyMode && cp.freeWrite && !topicClean) {
       cp.error = V.L('请先填写你要写的创作选题', 'Please enter your topic first');
       renderCopilotUi();
       const scope = copilotShadow || shadow;
@@ -1929,44 +1269,7 @@
     cp.reason = '';
     renderCopilotUi();
 
-    let voicePayload = { mode: 'self' };
-    const activeVoice = String(cp.voiceHandle || '').replace(/^@+/, '').trim();
-    if (activeVoice && B) {
-      let bm = B.findBenchmark(acct, activeVoice);
-      if (!bm) {
-        if (!ui.copilot || ui.copilot.reqId !== reqId) return;
-        cp.loading = false;
-        cp.error = V.L('未找到该写作分身，请重新选择', 'Persona not found');
-        renderCopilotUi();
-        return;
-      }
-      if ((!Array.isArray(bm.posts) || !bm.posts.length || !B.isCacheFresh(bm, Date.now())) && !isRateLimited()) {
-        cp.voiceSyncing = true;
-        renderCopilotUi();
-        await fetchBenchmarkOne(bm.handle);
-        if (!ui.copilot || ui.copilot.reqId !== reqId) return;
-        cp.voiceSyncing = false;
-        bm = B.findBenchmark(acct, activeVoice);
-      }
-      const samplePack = bm
-        ? B.extractBenchmarkVoiceSamples(bm, { now: Date.now(), excludeTweetId: cp.source && cp.source.id })
-        : null;
-      if (!samplePack || !samplePack.samples.length) {
-        cp.loading = false;
-        cp.error = (bm && bm.lastError) || V.L(
-          `暂未拉取到 @${activeVoice} 的近期原创推文，请点重试或先切回「我的风格」`,
-          `Could not load recent posts for @${activeVoice}. Retry or switch to My Voice.`
-        );
-        renderCopilotUi();
-        return;
-      }
-      if (handle && acct) {
-        acct = await S.update(handle, (a) => {
-          B.markBenchmarkVoiceUsed(a, bm.handle, Date.now());
-        });
-      }
-      voicePayload = Object.assign({ mode: 'benchmark' }, samplePack);
-    }
+    const voicePayload = { mode: 'self' };
 
     if (!ui.copilot || ui.copilot.reqId !== reqId) return;
     if (isReplyMode) {
@@ -1979,7 +1282,7 @@
       if (!ui.copilot || ui.copilot.reqId !== reqId) return;
     }
     cp.generatedTemplateId = cp.templateId;
-    cp.generatedVoiceHandle = activeVoice;
+    cp.generatedVoiceHandle = '';
     cp.generatedIdea = ideaClean;
     cp.generatedTopic = topicClean;
 
@@ -2039,44 +1342,42 @@
 
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data) return;
-    if (ev.data.source === 'xguru:tap-ready') {
-      window.postMessage({ source: 'xguru:ready' }, location.origin);
+    if (ev.data.source === 'xdata:tap-ready') {
+      window.postMessage({ source: 'xdata:ready' }, location.origin);
       return;
     }
-    if (ev.data.source === 'xguru:capture') ingest(ev.data);
-    else if (ev.data.source === 'xguru:timeline-capture') ingestTimeline(ev.data);
-    else if (ev.data.source === 'xguru:tweet-ctx-capture') ingestTweetContextCapture(ev.data);
-    else if (ev.data.source === 'xguru:tweet-ctx-done') {
+    if (ev.data.source === 'xdata:capture') ingest(ev.data);
+    else if (ev.data.source === 'xdata:timeline-capture') ingestTimeline(ev.data);
+    else if (ev.data.source === 'xdata:tweet-ctx-capture') ingestTweetContextCapture(ev.data);
+    else if (ev.data.source === 'xdata:tweet-ctx-done') {
       const req = pendingTweetCtxReqs.get(ev.data.id);
       if (req) {
         clearTimeout(req.timeout);
         pendingTweetCtxReqs.delete(ev.data.id);
         req.resolve(ev.data);
       }
-    } else if (ev.data.source === 'xguru:reply-guard-fetch-done') {
+    } else if (ev.data.source === 'xdata:reply-guard-fetch-done') {
       const req = pendingRgFetchReqs.get(ev.data.id);
       if (req) {
         clearTimeout(req.timeout);
         pendingRgFetchReqs.delete(ev.data.id);
         req.resolve(ev.data);
       }
-    } else if (ev.data.source === 'xguru:reply-guard-send-done') {
+    } else if (ev.data.source === 'xdata:reply-guard-send-done') {
       const req = pendingRgSendReqs.get(ev.data.id);
       if (req) {
         clearTimeout(req.timeout);
         pendingRgSendReqs.delete(ev.data.id);
         req.resolve(ev.data);
       }
-    } else if (ev.data.source === 'xguru:radar-sync-done' && activeRadarSync && ev.data.id === activeRadarSync.id) {
+    } else if (ev.data.source === 'xdata:radar-sync-done' && activeRadarSync && ev.data.id === activeRadarSync.id) {
       finishRadarSync(ev.data);
-    } else if (ev.data.source === 'xguru:bm-fetch-done') {
-      handleBmFetchDone(ev.data);
-    } else if (ev.data.source === 'xguru:grok-progress') {
+    } else if (ev.data.source === 'xdata:grok-progress') {
       const pReq = pendingGrokReqs.get(ev.data.id);
       if (pReq && typeof pReq.onProgress === 'function') {
         pReq.onProgress(ev.data.text);
       }
-    } else if (ev.data.source === 'xguru:grok-done') {
+    } else if (ev.data.source === 'xdata:grok-done') {
       const pReq = pendingGrokReqs.get(ev.data.id);
       if (pReq) {
         clearTimeout(pReq.timeout);
@@ -2089,7 +1390,7 @@
         });
       }
       if (ev.data.ok) refreshGrokQuota(true);
-    } else if (ev.data.source === 'xguru:grok-quota-done') {
+    } else if (ev.data.source === 'xdata:grok-quota-done') {
       const qReq = pendingGrokQuotaReqs.get(ev.data.id);
       if (qReq) {
         clearTimeout(qReq.timeout);
@@ -2118,17 +1419,17 @@
         if (!saved) patchGrokQuotaBoxInDom();
         qReq.resolve(saved);
       }
-    } else if (ev.data.source === 'xguru:route') handleRouteChange();
-    else if (ev.data.source === 'xguru:gql-seen') {
+    } else if (ev.data.source === 'xdata:route') handleRouteChange();
+    else if (ev.data.source === 'xdata:gql-seen') {
       const { opName, host: gqlHost, method, path } = ev.data;
       const k = `${path}|${gqlHost}|${opName}`;
       if (!seenGqlLog.has(k) && seenGqlLog.size < 40) {
         seenGqlLog.add(k);
         logEvent('info', 'net.gql_unmatched', { opName, host: gqlHost, method, path });
       }
-    } else if (ev.data.source === 'xguru:sync-done' && activeSync && ev.data.id === activeSync.id) {
+    } else if (ev.data.source === 'xdata:sync-done' && activeSync && ev.data.id === activeSync.id) {
       finishSync(ev.data);
-    } else if (ev.data.source === 'xguru:fetch-articles-done') {
+    } else if (ev.data.source === 'xdata:fetch-articles-done') {
       const d = ev.data;
       logEvent(d.ok ? 'info' : 'warn', 'articles.fetch_done', {
         ok: !!d.ok,
@@ -2147,7 +1448,7 @@
       }
     }
   });
-  window.postMessage({ source: 'xguru:ready' }, location.origin);
+  window.postMessage({ source: 'xdata:ready' }, location.origin);
 
   /* ---------- 采集：原创内容奖励页文字 ---------- */
 
@@ -2194,7 +1495,6 @@
         if (!OCR_PATH.test(location.pathname) || tries > 30) {
           ocrDomPending = false;
           clearInterval(ocrTimer);
-          scheduleSpotlight();
           return;
         }
         const main = document.querySelector('main[role="main"]') || document.querySelector('main');
@@ -2213,14 +1513,11 @@
         if (sig === lastSig) {
           ocrDomPending = false;
           clearInterval(ocrTimer); // 连续两次一致，页面已稳定
-          scheduleSpotlight();
           return;
         }
         lastSig = sig;
         acct = await S.update(handle, (a) => S.mergeOcr(a, ocr, Date.now()));
         if (acct.analyticsLocked) {
-          ui.onboardModal = false;
-          hideSpotlight();
         }
         logEvent('info', 'ocr.dom_parsed', {
           status: ocr.status,
@@ -2266,8 +1563,6 @@
       clearInterval(paywallTimer);
       if (!acct.analyticsLocked) {
         acct = await S.update(handle, (a) => { a.analyticsLocked = true; });
-        ui.onboardModal = false;
-        hideSpotlight();
         logEvent('info', 'analytics.paywall_detected', { path: location.pathname });
         renderSoon();
       }
@@ -2331,7 +1626,6 @@
       return;
     }
     if (handle && acct && settings) {
-      if ((ui.onboardModal || ui.celebrateModal) && host && host.isConnected) return;
       const hostVisible = host && host.isConnected && host.getBoundingClientRect().width >= 200;
       if (!hostVisible || (settings.embedSidebar !== false && !isEmbedded)) {
         render();
@@ -2395,7 +1689,6 @@
 
   function hidePanelUi(keepTimelineCopilot) {
     hideTip();
-    hideSpotlight();
     const keepPortal = Boolean(
       keepTimelineCopilot &&
       ui.copilot &&
@@ -2428,7 +1721,6 @@
           hidePanelUi();
           return;
         }
-        if (ui.onboardModal || ui.celebrateModal) return;
         if (settings.embedSidebar === false) return stopMountObserver();
         const hostOk = host && host.isConnected && host.getBoundingClientRect().width >= 200;
         if (isEmbedded && hostOk) return;
@@ -2598,17 +1890,6 @@
     return { container: stack, before: firstChild };
   }
 
-  function shouldShowOnboardModal() {
-    if (!document.body || !acct || !settings || ui.dismissOnboard || ui.showSettings) return false;
-    if (!isPanelAllowed()) return false;
-    if (acct.analyticsLocked) return false;
-    if (ANALYTICS_PATH.test(location.pathname) || CREATOR_PATH.test(location.pathname)) return false;
-    const hasOcr = !!(acct.ocr && acct.ocr.status && acct.ocr.status !== 'unknown');
-    const hasOverview = acct.daily && Object.keys(acct.daily).length > 0;
-    const hasContentSynced = !!(acct.posts && acct.posts.length > 0) || !!(acct.updated && acct.updated.content > 0);
-    return !hasOcr && !hasOverview && !hasContentSynced;
-  }
-
   function setScrollLock(locked) {
     if (locked === scrollLocked) return;
     const html = document.documentElement;
@@ -2630,31 +1911,13 @@
   }
 
   function syncScrollLock() {
-    const locked = !!ui.onboardModal || (!!ui.celebrateModal && !ui.showSettings) || !!ui.exposureModal || !!(ui.replyGuard && (ui.replyGuard.modalOpen || ui.replyGuard.settingsModalOpen));
+    const locked = !!ui.exposureModal || !!(ui.replyGuard && (ui.replyGuard.modalOpen || ui.replyGuard.settingsModalOpen));
     setScrollLock(locked);
   }
 
   function syncMount() {
     if (!host) return;
-    const onboard = shouldShowOnboardModal();
-    ui.onboardModal = onboard;
-    const modal = onboard || (!!ui.celebrateModal && !ui.showSettings);
     syncScrollLock();
-    if (modal) {
-      hideSpotlight();
-      if (host.parentElement !== document.documentElement && document.documentElement) {
-        hideTip();
-        document.documentElement.appendChild(host);
-      }
-      isEmbedded = false;
-      isModalHost = true;
-      host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483000;';
-      if (shadow) {
-        const wrap = shadow.querySelector('.wrap');
-        if (wrap) wrap.classList.remove('embedded');
-      }
-      return;
-    }
 
     const wantEmbed = settings ? settings.embedSidebar !== false : true;
 
@@ -2724,9 +1987,9 @@
   }
 
   const AUTO_HIDE_SCROLL_SEL = [
-    '.content', '.ob-modal > .ob', '.celeb-modal > .celeb-body', '.exp-list', '.rg-list', '.rg-set-body',
-    '.bm-preset-grid', '.cp-voice-strip', '.cp-carousel', '.cp-text', '.cp-bd-cards',
-    '.celeb-textarea', '.bm-pack-inp', '.bm-style-inp', '.cp-idea-inp', '.set-textarea', '.cp-persona-inp', '.rg-draft-inp',
+    '.content', '.exp-list', '.rg-list', '.rg-set-body',
+    '.cp-carousel', '.cp-text',
+    '.cp-idea-inp', '.set-textarea', '.cp-persona-inp', '.rg-draft-inp',
   ].join(', ');
   function bindAutoHideScrollbars(root, delayMs = 1100) {
     if (!root || typeof root.addEventListener !== 'function') return;
@@ -2764,7 +2027,7 @@
   function ensureHost() {
     if (!host) {
       host = document.createElement('div');
-      host.id = 'xguru-root';
+      host.id = 'xdata-root';
       host.style.cssText = 'all:initial;position:fixed;z-index:2147483000;right:96px;bottom:20px;';
       shadow = host.attachShadow({ mode: 'open' });
       shadow.innerHTML = `<style>${window.XP.styles}</style><div class="wrap"></div>`;
@@ -2781,11 +2044,10 @@
       shadow.addEventListener('focusout', onTipOut);
       shadow.addEventListener('scroll', () => {
         hideTip();
-        scheduleSpotlight();
       }, true);
       bindAutoHideScrollbars(shadow);
       shadow.addEventListener('wheel', (ev) => {
-        const sc = ev.target && ev.target.closest && ev.target.closest('.chart-scroll, .bm-preset-grid, .cp-voice-strip, .cp-tpl-voice-row');
+        const sc = ev.target && ev.target.closest && ev.target.closest('.chart-scroll');
         if (!sc || sc.scrollWidth <= sc.clientWidth) return;
         if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
         const prev = sc.scrollLeft;
@@ -2797,10 +2059,6 @@
       }, { passive: false });
       shadow.addEventListener('mousedown', onDragStart);
       shadow.addEventListener('input', (ev) => {
-        if (ev.target && ev.target.dataset && ev.target.dataset.celebPersona) {
-          ui.celebratePersonaDraft = ev.target.value;
-          return;
-        }
         if (ev.target && ev.target.dataset && ev.target.dataset.tzSearch) {
           filterTimezonePicker(shadow, ev.target.value);
           return;
@@ -2812,7 +2070,6 @@
         if (!cb || !cb.dataset) return;
         const key = cb.dataset.setBool;
         if (key !== 'copilotAutoPeek' && key !== 'replyGuardAutoPeek') return;
-        cb.dataset.changed = '1';
         const row = cb.closest('.set-toggle-row');
         const hint = row && row.querySelector(key === 'replyGuardAutoPeek' ? '[data-rg-hint]' : '[data-peek-hint]');
         if (hint) {
@@ -2844,18 +2101,6 @@
         if (ev.key === 'Enter' && t && t.dataset && t.dataset.rgBlInp) {
           ev.preventDefault();
           const btn = shadow.querySelector('[data-act="rg-bl-add"]');
-          if (btn) btn.click();
-          return;
-        }
-        if (ev.key === 'Enter' && t && t.dataset && t.dataset.bmInput) {
-          ev.preventDefault();
-          const btn = shadow.querySelector('[data-act="bm-add-submit"]');
-          if (btn) btn.click();
-          return;
-        }
-        if (ev.key === 'Enter' && t && t.classList && t.classList.contains('cp-quick-voice-inp')) {
-          ev.preventDefault();
-          const btn = shadow.querySelector('[data-act="copilot-quick-voice-submit"]');
           if (btn) btn.click();
           return;
         }
@@ -2934,7 +2179,6 @@
       if (isFloatingHost()) applyPos();
       if (ui.exposureModal) renderExposureModal(model);
       renderCopilotPortal(model);
-      scheduleSpotlight();
       return;
     }
     lastHtml = html;
@@ -2962,7 +2206,6 @@
     if (ui.exposureModal) renderExposureModal(model);
     if (ui.replyGuard && (ui.replyGuard.modalOpen || ui.replyGuard.settingsModalOpen)) renderRgModalPortal(model);
     renderCopilotPortal(model);
-    scheduleSpotlight();
   }
 
   /* ---------- 蓝V小精灵探头递稿顶层 Portal（脱离 X 侧栏层叠上下文） ---------- */
@@ -3022,7 +2265,7 @@
       ui.copilot.topic = t.value;
       const clrBtn = rootShadow.querySelector('.cp-topic-clr');
       if (clrBtn) clrBtn.style.display = t.value.trim() ? '' : 'none';
-      if (ui.copilot.fromBreakdown || ui.copilot.freeWrite) {
+      if (ui.copilot.freeWrite) {
         const startBtn = rootShadow.querySelector('[data-act="copilot-start"]');
         if (startBtn) startBtn.disabled = !t.value.trim();
       }
@@ -3043,23 +2286,7 @@
       const cnt = rootShadow.querySelector('.cp-p-cnt');
       const maxLen = C && C.MAX_PERSONA_LEN ? C.MAX_PERSONA_LEN : 2000;
       if (cnt) cnt.textContent = `${t.value.length}/${maxLen}`;
-    } else if (t.classList.contains('cp-quick-voice-inp')) {
-      ui.copilot.quickVoiceDraft = t.value;
-      ui.copilot.quickVoiceError = '';
-    } else if (t.classList.contains('bm-style-inp')) {
-      ui.bmStyleDraft = t.value;
-      const cnt = rootShadow.querySelector('.bm-sc-cnt');
-      const maxLen = B && B.MAX_STYLE_CARD_LEN ? B.MAX_STYLE_CARD_LEN : 800;
-      if (cnt) cnt.textContent = `${t.value.length}/${maxLen}`;
-    } else if (t.classList.contains('bm-pack-inp')) {
-      ui.bmPackInput = t.value;
-      ui.bmPackNotice = '';
-      const prevWrap = rootShadow.querySelector('.bm-pack-prev-wrap');
-      if (prevWrap && V && typeof V.renderPackImportPreview === 'function') {
-        if (settings) V.setLang(V.resolveLang(settings.lang));
-        const bms = (acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list : [];
-        prevWrap.innerHTML = V.renderPackImportPreview(bms, ui);
-      }
+
     }
   }
 
@@ -3175,7 +2402,7 @@
     }
     if (!document.documentElement) return null;
     copilotPortal = document.createElement('div');
-    copilotPortal.id = 'xguru-copilot';
+    copilotPortal.id = 'xdata-copilot';
     copilotPortal.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483400;pointer-events:none;display:none;';
     copilotShadow = copilotPortal.attachShadow({ mode: 'open' });
     const styleEl = document.createElement('style');
@@ -3202,20 +2429,8 @@
       } else if (t && t.classList && t.classList.contains('cp-idea-inp') && (ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
         ev.preventDefault();
         generateCopilotDraft(false);
-      } else if (t && t.classList && t.classList.contains('cp-quick-voice-inp') && ev.key === 'Enter') {
-        ev.preventDefault();
-        const btn = copilotShadow.querySelector('[data-act="copilot-quick-voice-submit"]');
-        if (btn) btn.click();
       }
     });
-    copilotShadow.addEventListener('wheel', (ev) => {
-      const sc = ev.target && ev.target.closest && ev.target.closest('.cp-voice-strip, .cp-tpl-voice-row');
-      if (!sc || sc.scrollWidth <= sc.clientWidth) return;
-      if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
-      const prev = sc.scrollLeft;
-      sc.scrollLeft += ev.deltaY;
-      if (sc.scrollLeft !== prev) ev.preventDefault();
-    }, { passive: false });
     bindAutoHideScrollbars(copilotShadow);
     copilotShadow.addEventListener('keypress', stopHotkeys);
     copilotShadow.addEventListener('keyup', stopHotkeys);
@@ -3295,8 +2510,6 @@
       ui.copilot &&
       ui.copilot.open &&
       !ui.showSettings &&
-      !ui.onboardModal &&
-      !ui.celebrateModal &&
       ((isPanelAllowed() && !ui.collapsed) || isTimeline)
     );
     const showRgPeek = Boolean(
@@ -3305,9 +2518,6 @@
       ui.replyGuard.peekOpen &&
       !ui.replyGuard.modalOpen &&
       !ui.showSettings &&
-      !ui.showPro &&
-      !ui.onboardModal &&
-      !ui.celebrateModal &&
       isPanelAllowed() &&
       !ui.collapsed
     );
@@ -3373,21 +2583,9 @@
     const ideaSlot = existingBubble.querySelector('.cp-slot-idea');
     const personaSlot = existingBubble.querySelector('.cp-slot-persona');
     const mainSlot = existingBubble.querySelector('.cp-slot-main');
-    if (headSlot && parts.headHtml !== copilotLastHead && !(activeEl && activeEl.classList && activeEl.classList.contains('cp-quick-voice-inp'))) {
-      const prevStrip = headSlot.querySelector('.cp-voice-strip');
-      const keepVoiceLeft = prevStrip ? prevStrip.scrollLeft : 0;
-      const prevTplStrip = headSlot.querySelector('.cp-tpl-voice-row');
-      const keepTplLeft = prevTplStrip ? prevTplStrip.scrollLeft : 0;
+    if (headSlot && parts.headHtml !== copilotLastHead) {
       copilotLastHead = parts.headHtml;
       headSlot.innerHTML = parts.headHtml;
-      if (keepVoiceLeft > 0) {
-        const nextStrip = headSlot.querySelector('.cp-voice-strip');
-        if (nextStrip) nextStrip.scrollLeft = keepVoiceLeft;
-      }
-      if (keepTplLeft > 0) {
-        const nextTplStrip = headSlot.querySelector('.cp-tpl-voice-row');
-        if (nextTplStrip) nextTplStrip.scrollLeft = keepTplLeft;
-      }
     }
     const activeIdeaInput = Boolean(
       activeEl && activeEl.classList &&
@@ -3432,14 +2630,15 @@
 
   /* 曝光明细全屏遮罩弹窗（独立挂在页面根节点，避免被右侧栏容器裁切） */
   let modalPortal = null;
+  let modalShadow = null; // 曝光明细弹窗的 shadow root；原版只在 ensureModal 内声明，渲染时取不到导致点卡片报错
   let modalWrap = null;
   let lastModalViewKey = '';
   function ensureModal() {
     if (modalWrap) return modalWrap;
     modalPortal = document.createElement('div');
-    modalPortal.id = 'xguru-modal';
+    modalPortal.id = 'xdata-modal';
     modalPortal.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483300;display:none;';
-    const modalShadow = modalPortal.attachShadow({ mode: 'open' });
+    modalShadow = modalPortal.attachShadow({ mode: 'open' });
     modalShadow.appendChild(shadow.querySelector('style').cloneNode(true));
     modalWrap = document.createElement('div');
     modalWrap.className = 'wrap';
@@ -3526,7 +2725,6 @@
   function openExposureModal(scope) {
     if (!acct || !settings) return;
     hideTip();
-    hideSpotlight();
     lastModalViewKey = '';
     const m = V.buildModel(acct, settings, Date.now());
     const defMode = m.exposure && m.exposure.range7 && m.exposure.range7.delta && m.exposure.range7.delta.coveredDays >= 7
@@ -3550,7 +2748,6 @@
       else modalWrap.innerHTML = '';
     }
     syncScrollLock();
-    scheduleSpotlight();
   }
 
   /* ---------- 评论区巡检批量审查弹窗（独立顶层 Portal） ---------- */
@@ -3589,7 +2786,7 @@
   function ensureRgModal() {
     if (rgWrap) return rgWrap;
     rgPortal = document.createElement('div');
-    rgPortal.id = 'xguru-rg-modal';
+    rgPortal.id = 'xdata-rg-modal';
     rgPortal.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483350;display:none;';
     rgShadow = rgPortal.attachShadow({ mode: 'open' });
     const styleEl = document.createElement('style');
@@ -3599,13 +2796,7 @@
     rgWrap.className = 'wrap';
     rgShadow.addEventListener('click', (ev) => {
       const b = ev.target.closest && ev.target.closest('[data-act]');
-      if (!b || !ui.replyGuard || (!ui.replyGuard.modalOpen && !ui.replyGuard.settingsModalOpen)) {
-        if (ui.replyGuard && ui.replyGuard.muteMenuOpen && !(ev.target && ev.target.closest && ev.target.closest('.cp-mute-wrap'))) {
-          ui.replyGuard.muteMenuOpen = false;
-          renderRgModalPortal();
-        }
-        return;
-      }
+      if (!b || !ui.replyGuard || (!ui.replyGuard.modalOpen && !ui.replyGuard.settingsModalOpen)) return;
       if ((b.dataset.act === 'rg-close' || b.dataset.act === 'rg-settings-close') && ev.target.closest('[data-stop]') && !b.classList.contains('exp-close') && !b.closest('.rg-foot')) {
         return;
       }
@@ -3624,10 +2815,6 @@
         ev.preventDefault();
         const btn = rgShadow.querySelector('[data-act="rg-bl-add"]');
         if (btn) btn.click();
-      } else if (ev.key === 'Enter' && !ev.isComposing && t && t.classList && t.classList.contains('cp-quick-voice-inp')) {
-        ev.preventDefault();
-        const btn = rgShadow.querySelector('[data-act="rg-quick-voice-submit"]');
-        if (btn) btn.click();
       }
     });
     rgShadow.addEventListener('keypress', stopRgHotkeys);
@@ -3635,24 +2822,11 @@
     rgShadow.addEventListener('input', (ev) => {
       const ta = ev.target;
       if (!ta || !ui.replyGuard) return;
-      if (ta.classList && ta.classList.contains('cp-quick-voice-inp')) {
-        ui.replyGuard.quickVoiceDraft = ta.value;
-        ui.replyGuard.quickVoiceError = '';
-        return;
-      }
       if (!ta.dataset || !ta.dataset.rgDraft) return;
       const id = String(ta.dataset.rgDraft);
       const hit = (ui.replyGuard.items || []).find((x) => String(x.id) === id);
       if (hit) hit.replyText = ta.value;
     });
-    rgShadow.addEventListener('wheel', (ev) => {
-      const sc = ev.target && ev.target.closest && ev.target.closest('.cp-voice-strip');
-      if (!sc || sc.scrollWidth <= sc.clientWidth) return;
-      if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
-      const prev = sc.scrollLeft;
-      sc.scrollLeft += ev.deltaY;
-      if (sc.scrollLeft !== prev) ev.preventDefault();
-    }, { passive: false });
     bindAutoHideScrollbars(rgShadow);
     rgShadow.appendChild(rgWrap);
     document.documentElement.appendChild(rgPortal);
@@ -3669,7 +2843,7 @@
       if (typeof V.patchOverlayShell === 'function') {
         V.patchOverlayShell(w, html, {
           rootShadow: rgShadow,
-          scrollSelectors: ['.rg-set-body', '.cp-voice-strip'],
+          scrollSelectors: ['.rg-set-body'],
           preserveInputSelector: '[data-rg-bl-inp]',
         });
       } else {
@@ -3697,11 +2871,9 @@
   function openReplyGuardSettingsModal() {
     if (!acct || !settings || !ui.replyGuard) return;
     hideTip();
-    hideSpotlight();
     stopRgWaves();
     ui.replyGuard.modalOpen = false;
     ui.replyGuard.settingsModalOpen = true;
-    ui.replyGuard.muteMenuOpen = false;
     syncScrollLock();
     renderRgModalPortal();
   }
@@ -3724,11 +2896,9 @@
   function openReplyGuardModal() {
     if (!acct || !settings) return;
     hideTip();
-    hideSpotlight();
     ui.replyGuard.peekOpen = false;
     ui.replyGuard.settingsModalOpen = false;
     ui.replyGuard.modalOpen = true;
-    ui.replyGuard.muteMenuOpen = false;
     syncScrollLock();
     renderRgModalPortal();
     renderCopilotPortal();
@@ -3737,7 +2907,6 @@
   function closeReplyGuardModal() {
     if (!ui.replyGuard || !ui.replyGuard.modalOpen) return;
     ui.replyGuard.modalOpen = false;
-    ui.replyGuard.muteMenuOpen = false;
     ui.replyGuard.stopRequested = true;
     stopRgWaves();
     if (rgPortal) rgPortal.style.display = 'none';
@@ -3747,27 +2916,6 @@
     }
     syncScrollLock();
     renderSoon();
-  }
-
-  async function resolveVoicePayloadForHandle(voiceHandle, opts) {
-    const clean = String(voiceHandle || '').replace(/^@+/, '').trim();
-    if (!clean || !B || !acct) return null;
-    let bm = B.findBenchmark(acct, clean);
-    if (!bm) return null;
-    if ((!Array.isArray(bm.posts) || !bm.posts.length || !B.isCacheFresh(bm, Date.now())) && !isRateLimited()) {
-      await fetchBenchmarkOne(bm.handle);
-      bm = B.findBenchmark(acct, clean);
-    }
-    const samplePack = bm
-      ? B.extractBenchmarkVoiceSamples(bm, { now: Date.now(), excludeTweetId: opts && opts.excludeTweetId })
-      : null;
-    if (!samplePack || !samplePack.samples.length) return null;
-    if (handle && acct) {
-      acct = await S.update(handle, (a) => {
-        B.markBenchmarkVoiceUsed(a, bm.handle, Date.now());
-      });
-    }
-    return Object.assign({ mode: 'benchmark' }, samplePack);
   }
 
   async function runReplyGuardScan(opts) {
@@ -3862,13 +3010,7 @@
       if (ui.replyGuard.modalOpen) renderRgModalPortal();
 
       const lang = V.resolveLang(settings.lang);
-      let voicePayload = null;
-      if (settings.replyGuardVoiceHandle) {
-        ui.replyGuard.voiceSyncing = true;
-        voicePayload = await resolveVoicePayloadForHandle(settings.replyGuardVoiceHandle);
-        ui.replyGuard.voiceSyncing = false;
-        if (seq !== rgScanSeq) return;
-      }
+      const voicePayload = null;
       const prompt = RG.buildBatchReplyPrompt({
         candidates: verified,
         dna: C.extractDna(acct.posts || [], Date.now()),
@@ -3895,7 +3037,7 @@
       ui.replyGuard.phase = '';
 
       if (trigger === 'auto') {
-        const busyUi = ui.copilot.open || ui.replyGuard.modalOpen || ui.showSettings || ui.showPro || ui.onboardModal || ui.celebrateModal || ui.exposureModal;
+        const busyUi = ui.copilot.open || ui.replyGuard.modalOpen || ui.showSettings || ui.exposureModal;
         const tz = currentTz();
         if (!busyUi && RG.shouldAutoPeekReplies({ acct, candidates: items, settings, now: Date.now(), tz })) {
           acct = await S.update(handle, (a) => { RG.markPeekShown(a, Date.now(), tz); });
@@ -3925,8 +3067,8 @@
     if (!handle || !acct || !settings || !RG) return;
     if (!HOME_PATH.test(location.pathname) && !NOTIFICATIONS_PATH.test(location.pathname)) return;
     if (document.visibilityState !== 'visible' || isRateLimited()) return;
-    if (settings.replyGuardAutoPeek === false) return;
-    if (ui.collapsed || ui.showSettings || ui.showPro || ui.onboardModal || ui.celebrateModal || ui.exposureModal) return;
+    if (settings.replyGuardAutoPeek !== true) return;
+    if (ui.collapsed || ui.showSettings || ui.exposureModal) return;
     if ((ui.copilot && ui.copilot.open) || ui.replyGuard.modalOpen || ui.replyGuard.peekOpen) return;
     const now = Date.now();
     if (now - rgLastAutoCheckAt < 15 * 60000) return;
@@ -3942,9 +3084,7 @@
     target.regenBusy = true;
     renderRgModalPortal();
     const lang = V.resolveLang(settings.lang);
-    const voicePayload = settings.replyGuardVoiceHandle
-      ? (await resolveVoicePayloadForHandle(settings.replyGuardVoiceHandle, { excludeTweetId: target.id })) || { mode: 'self' }
-      : { mode: 'self' };
+    const voicePayload = { mode: 'self' };
     const prompt = C.buildDraftPrompt({
       source: Object.assign({}, target, {
         isReply: true,
@@ -4060,7 +3200,7 @@
   function ensureTip() {
     if (tip) return tip;
     const portal = document.createElement('div');
-    portal.id = 'xguru-tooltip';
+    portal.id = 'xdata-tooltip';
     portal.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483500;pointer-events:none;';
     const tipShadow = portal.attachShadow({ mode: 'open' });
     tipShadow.appendChild(shadow.querySelector('style').cloneNode(true));
@@ -4081,6 +3221,8 @@
   function onTipOver(ev) {
     const t = ev.target.closest && ev.target.closest('[data-tip]');
     if (!t || t === tipFor) return;
+    // 关闭悬停说明后，仍可点按 ? / ⓘ（focusin）查看
+    if (!popupOn('popupHoverTips') && ev.type !== 'focusin') return;
     const src = t.querySelector(':scope > .tip-src');
     if (!src) return;
     tipFor = t;
@@ -4110,233 +3252,6 @@
     hideTip();
   }
 
-  /* ---------- 遮罩聚焦引导（Spotlight Portal） ---------- */
-  let spotPortal = null;
-  let spotWrap = null;
-  let spotRaf = 0;
-  let activeSpotlightStep = null;
-
-  function ensureSpotlight() {
-    if (spotWrap) return spotWrap;
-    spotPortal = document.createElement('div');
-    spotPortal.id = 'xguru-spotlight';
-    spotPortal.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483200;pointer-events:none;';
-    const spotShadow = spotPortal.attachShadow({ mode: 'open' });
-    spotShadow.appendChild(shadow.querySelector('style').cloneNode(true));
-    const wrap = document.createElement('div');
-    wrap.className = 'wrap';
-    wrap.innerHTML = `<div class="spot-wrap">
-      <div class="spot-dim"></div>
-      <div class="spot-ring"></div>
-      <div class="spot-tip" role="dialog" aria-live="polite">
-        <div class="spot-badge"></div>
-        <div class="spot-title"></div>
-        <div class="spot-desc"></div>
-        <div class="spot-foot">
-          <a class="spot-hint" href="#"></a>
-          <button type="button" class="spot-skip" data-act="dismiss-spotlight"></button>
-        </div>
-      </div>
-    </div>`;
-    spotShadow.addEventListener('click', (ev) => {
-      if (ev.target.closest('.spot-dim') || ev.target.closest('[data-act="dismiss-spotlight"]')) {
-        dismissSpotlight();
-      }
-    });
-    spotShadow.appendChild(wrap);
-    document.documentElement.appendChild(spotPortal);
-    spotWrap = wrap.querySelector('.spot-wrap');
-    return spotWrap;
-  }
-
-  function hideSpotlight() {
-    activeSpotlightStep = null;
-    if (spotWrap) spotWrap.classList.remove('show');
-    if (spotPortal) spotPortal.style.display = 'none';
-  }
-
-  async function dismissSpotlight() {
-    const step = activeSpotlightStep || getSpotlightStep();
-    if (step === 'homeCard') {
-      hideSpotlight();
-      logEvent('info', 'onboard.home_hint_dismissed', {});
-      if (handle && acct && acct.onboardHomeHintPending) {
-        acct.onboardHomeHintPending = false;
-        acct = await S.update(handle, (a) => { a.onboardHomeHintPending = false; });
-      }
-      return;
-    }
-    ui.dismissSpotlight = true;
-    hideSpotlight();
-    logEvent('info', 'onboard.spotlight_dismissed', { step });
-    if (handle && acct && !acct.onboardSpotlightDismissed) {
-      acct.onboardSpotlightDismissed = true;
-      acct = await S.update(handle, (a) => { a.onboardSpotlightDismissed = true; });
-    }
-  }
-
-  function getSpotlightStep() {
-    if (!handle || !acct || !settings || !shadow) return null;
-    if (!isPanelAllowed()) return null;
-    if (ui.collapsed || ui.showSettings || ui.onboardModal || ui.celebrateModal || ui.exposureModal) return null;
-    if (acct.onboardHomeHintPending && HOME_PATH.test(location.pathname)) {
-      const wantEmbed = settings ? settings.embedSidebar !== false : true;
-      if (host && host.isConnected && (!wantEmbed || isEmbedded || Date.now() - bootAt >= 2500)) {
-        return 'homeCard';
-      }
-      return null;
-    }
-    if (ui.dismissSpotlight || acct.onboardSpotlightDismissed || acct.analyticsLocked) return null;
-    if (ocrDomPending && OCR_PATH.test(location.pathname)) return null;
-    const hasOverview = !!(acct.daily && Object.keys(acct.daily).length > 0);
-    const hasContentSynced = !!(acct.posts && acct.posts.length > 0) || !!(acct.updated && acct.updated.content > 0);
-    const hasOcr = !!(acct.ocr && acct.ocr.status && acct.ocr.status !== 'unknown');
-    if (!hasOcr && !OCR_PATH.test(location.pathname)) return 'step1';
-    if (hasOcr && !hasOverview && !ANALYTICS_PATH.test(location.pathname)) return 'step2';
-    if (hasOcr && hasOverview && !hasContentSynced && !CONTENT_PATH.test(location.pathname)) return 'stepContent';
-    return null;
-  }
-
-  function clamp(v, min, max) {
-    return Math.max(min, Math.min(max, v));
-  }
-
-  function syncSpotlight() {
-    const step = getSpotlightStep();
-    if (!step) return hideSpotlight();
-    const target = step === 'homeCard'
-      ? shadow.querySelector('.card')
-      : shadow.querySelector(`[data-onboard-target="${step}"]`);
-    if (!target) return hideSpotlight();
-    const firstShow = activeSpotlightStep !== step;
-    if (firstShow && step !== 'homeCard') {
-      const contentEl = shadow.querySelector('.content');
-      if (contentEl) {
-        const cr = contentEl.getBoundingClientRect();
-        const tr = target.getBoundingClientRect();
-        if (tr.top < cr.top || tr.bottom > cr.bottom) {
-          target.scrollIntoView({ block: 'nearest' });
-        }
-      }
-    }
-    const r = target.getBoundingClientRect();
-    if (r.width < 10 || r.height < 10 || r.bottom <= 0 || r.top >= window.innerHeight) {
-      return hideSpotlight();
-    }
-    const sw = ensureSpotlight();
-    spotPortal.style.display = '';
-    sw.parentElement.classList.toggle('dark', shadow.querySelector('.wrap').classList.contains('dark'));
-
-    const pad = 4;
-    const left = Math.max(0, Math.round(r.left - pad));
-    const top = Math.max(0, Math.round(r.top - pad));
-    const right = Math.min(window.innerWidth, Math.round(r.right + pad));
-    const bottom = Math.min(window.innerHeight, Math.round(r.bottom + pad));
-    const w = Math.max(0, right - left);
-    const h = Math.max(0, bottom - top);
-    if (!w || !h) return hideSpotlight();
-
-    const dimEl = sw.querySelector('.spot-dim');
-    dimEl.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${right}px ${top}px, ${right}px ${bottom}px, ${left}px ${bottom}px, ${left}px ${top}px)`;
-    const ringEl = sw.querySelector('.spot-ring');
-    ringEl.style.left = left + 'px';
-    ringEl.style.top = top + 'px';
-    ringEl.style.width = w + 'px';
-    ringEl.style.height = h + 'px';
-
-    V.setLang(V.resolveLang(settings && settings.lang));
-    const hintEl = sw.querySelector('.spot-hint');
-    const skipBtn = sw.querySelector('.spot-skip');
-    if (step === 'homeCard') {
-      sw.querySelector('.spot-badge').textContent = V.L('引导完成', 'All set');
-      sw.querySelector('.spot-title').textContent = V.L('以后就在这里看数据', 'Your dashboard lives right here');
-      sw.querySelector('.spot-desc').textContent = isEmbedded
-        ? V.L('蓝V大神已嵌入主页右侧栏，以后打开 X 就能直接在这里看收益和爆款。', 'XGuru is pinned in your right sidebar—just check right here whenever you open X.')
-        : V.L('蓝V大神已常驻在页面右下角，以后打开 X 就能直接在这里看收益和爆款。', 'XGuru stays right here at the bottom-right—check earnings and top posts anytime you open X.');
-      hintEl.style.display = 'none';
-      hintEl.removeAttribute('href');
-      skipBtn.textContent = V.L('知道了', 'Got it');
-      skipBtn.classList.add('primary');
-    } else {
-      const cfg = step === 'step2'
-        ? {
-            badge: V.L('第 2/3 步', 'Step 2 of 3'),
-            title: V.L('点这里同步曝光趋势', 'Click to sync Analytics'),
-            desc: V.L('打开一次数据分析页，即可读取每日曝光与蓝V占比趋势', 'Open X Analytics once to load daily views and verified share'),
-            hint: V.L('直接点击高亮卡片 →', 'Click highlighted card →'),
-            href: V.LINKS.analytics,
-          }
-        : step === 'stepContent'
-          ? {
-              badge: V.L('第 3/3 步', 'Step 3 of 3'),
-              title: V.L('点这里同步近期爆款', 'Click to sync top posts'),
-              desc: V.L('打开一次「数据分析 › 内容」页，即可抓取近期爆款榜', 'Open Analytics › Content once to load your top posts'),
-              hint: V.L('去内容页同步 →', 'Open Content page →'),
-              href: V.LINKS.content,
-            }
-          : {
-              badge: V.L('第 1/3 步', 'Step 1 of 3'),
-              title: V.L('点这里同步收益页', 'Click to sync Rewards'),
-              desc: V.L('打开一次原创内容奖励页，即可确认开通状态与收益/进度', 'Open Creator Rewards once to check enrollment and rewards or progress'),
-              hint: V.L('直接点击高亮卡片 →', 'Click highlighted card →'),
-              href: V.LINKS.rewards,
-            };
-      sw.querySelector('.spot-badge').textContent = cfg.badge;
-      sw.querySelector('.spot-title').textContent = cfg.title;
-      sw.querySelector('.spot-desc').textContent = cfg.desc;
-      hintEl.style.display = '';
-      hintEl.textContent = cfg.hint;
-      hintEl.href = target.getAttribute('href') || cfg.href;
-      skipBtn.textContent = V.L('稍后再说', 'Later');
-      skipBtn.classList.remove('primary');
-    }
-
-    const tipEl = sw.querySelector('.spot-tip');
-    const tipW = tipEl.offsetWidth || 268;
-    const tipH = tipEl.offsetHeight || 126;
-    let side = 'left';
-    let tipLeft = 12;
-    let tipTop = 12;
-    if (left >= tipW + 20) {
-      side = 'left';
-      tipLeft = left - tipW - 14;
-      tipTop = clamp(Math.round(top + h / 2 - tipH / 2), 12, Math.max(12, window.innerHeight - tipH - 12));
-      tipEl.style.setProperty('--ay', clamp(Math.round(top + h / 2 - tipTop), 18, tipH - 18) + 'px');
-    } else if (window.innerWidth - right >= tipW + 20) {
-      side = 'right';
-      tipLeft = right + 14;
-      tipTop = clamp(Math.round(top + h / 2 - tipH / 2), 12, Math.max(12, window.innerHeight - tipH - 12));
-      tipEl.style.setProperty('--ay', clamp(Math.round(top + h / 2 - tipTop), 18, tipH - 18) + 'px');
-    } else if (top >= tipH + 20) {
-      side = 'top';
-      tipTop = top - tipH - 14;
-      tipLeft = clamp(Math.round(left + w / 2 - tipW / 2), 12, Math.max(12, window.innerWidth - tipW - 12));
-      tipEl.style.setProperty('--ax', clamp(Math.round(left + w / 2 - tipLeft), 18, tipW - 18) + 'px');
-    } else {
-      side = 'bottom';
-      tipTop = Math.min(window.innerHeight - tipH - 12, bottom + 14);
-      tipLeft = clamp(Math.round(left + w / 2 - tipW / 2), 12, Math.max(12, window.innerWidth - tipW - 12));
-      tipEl.style.setProperty('--ax', clamp(Math.round(left + w / 2 - tipLeft), 18, tipW - 18) + 'px');
-    }
-    tipEl.dataset.side = side;
-    tipEl.style.left = tipLeft + 'px';
-    tipEl.style.top = tipTop + 'px';
-
-    if (firstShow) {
-      activeSpotlightStep = step;
-      logEvent('info', 'onboard.spotlight_show', { step, path: location.pathname });
-    }
-    sw.classList.add('show');
-  }
-
-  function scheduleSpotlight() {
-    if (spotRaf) return;
-    spotRaf = requestAnimationFrame(() => {
-      spotRaf = 0;
-      syncSpotlight();
-    });
-  }
-
   async function exportDiagnosticLog() {
     if (!Log) return;
     const logs = await Log.loadLogs();
@@ -4363,7 +3278,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `xguru-diagnostic-${stamp}.json`;
+    a.download = `xdata-diagnostic-${stamp}.json`;
     (document.body || document.documentElement).appendChild(a);
     a.click();
     a.remove();
@@ -4448,71 +3363,19 @@
       closeTimezonePicker(shadow);
     }
     const b = ev.target.closest('[data-act]');
-    if (!b) {
-      if (ui.copilot && ui.copilot.muteMenuOpen && !ev.target.closest('.cp-mute-wrap')) {
-        ui.copilot.muteMenuOpen = false;
-        if (isPanelAllowed() && handle && acct && settings) render();
-        else renderCopilotPortal();
-      }
-      if (ui.replyGuard && ui.replyGuard.muteMenuOpen && !ev.target.closest('.cp-mute-wrap')) {
-        ui.replyGuard.muteMenuOpen = false;
-        if (ui.replyGuard.modalOpen) renderRgModalPortal();
-        else renderCopilotPortal();
-      }
-      return;
-    }
+    if (!b) return;
     const act = b.dataset.act;
     const v = b.dataset.v;
-    if (ui.copilot && ui.copilot.muteMenuOpen && act !== 'copilot-mute-toggle' && !b.closest('.cp-mute-wrap')) {
-      ui.copilot.muteMenuOpen = false;
-    }
-    if (ui.replyGuard && ui.replyGuard.muteMenuOpen && act !== 'rg-mute-toggle' && !b.closest('.cp-mute-wrap')) {
-      ui.replyGuard.muteMenuOpen = false;
-    }
     if (act === 'collapse' || act === 'expand') {
       ui.collapsed = act === 'collapse';
       await positionSave;
       settings = await S.saveSettings({ collapsed: ui.collapsed });
-      if (!ui.collapsed) scheduleTopFormulaCheck(600);
-    } else if (act === 'refresh-formula') {
-      formulaFailUntil.clear();
-      maybeRefreshTopFormula({ force: true });
-      return;
-    } else if (act === 'formula-topic-draft') {
-      if (!handle || !acct || !settings || !C) return;
-      const m = V.buildModel(acct, settings, Date.now());
-      const idx = Number(b.dataset.idx);
-      const ai = m.aiFormula;
-      const fromModel = ai && Array.isArray(ai.topics) && Number.isInteger(idx) ? ai.topics[idx] : '';
-      const txtEl = b.querySelector('.ins-topic-txt');
-      const topicText = String(fromModel || (txtEl && txtEl.textContent) || '').trim();
-      if (!topicText) return;
-      const bullets = ai && Array.isArray(ai.bullets) ? ai.bullets : [];
-      const ideaHeader = V.L('按近期爆款公式来写：', 'Follow my recent viral formula:');
-      const ideaSeed = bullets.length ? `${ideaHeader}\n${bullets.map((x) => `- ${x}`).join('\n')}` : '';
-      openCopilotForSource(
-        { sourceType: 'formula-topic', authorHandle: '', text: '' },
-        settings && settings.copilotTemplate,
-        { freeWrite: true, voiceHandle: '', topic: topicText, idea: ideaSeed }
-      );
-      return;
     } else if (act === 'sync-now') {
       if (ui.showSettings) ui.showSettings = false;
-      if (ui.showPro) ui.showPro = false;
       triggerSync('manual');
       return;
-    } else if (act === 'pro-panel') {
-      ui.showPro = !ui.showPro;
-      if (ui.showPro) ui.showSettings = false;
-      ui.proNote = '';
-      ui.proErr = false;
-    } else if (act === 'pro-back') {
-      ui.showPro = false;
-      ui.proNote = '';
-      ui.proErr = false;
     } else if (act === 'settings') {
       ui.showSettings = !ui.showSettings;
-      if (ui.showSettings) ui.showPro = false;
       ui.settingsTab = 'general';
       if (!ui.showSettings) ui.exportNote = '';
       else if (S.loadAiKey) {
@@ -4522,7 +3385,7 @@
         }).catch(() => {});
       }
     } else if (act === 'settings-tab') {
-      ui.settingsTab = v === 'spirit' ? 'spirit' : 'general';
+      ui.settingsTab = v === 'spirit' || v === 'popups' ? v : 'general';
       if (shadow) {
         shadow.querySelectorAll('[data-act="settings-tab"]').forEach((el) => {
           const on = el.dataset.v === ui.settingsTab;
@@ -4533,9 +3396,6 @@
           pane.classList.toggle('hidden', pane.dataset.setPane !== ui.settingsTab);
         });
         closeTimezonePicker(shadow);
-      }
-      if (ui.settingsTab === 'spirit' && settings && settings.aiProvider !== 'openai-compatible' && settings.aiProvider !== 'xguru-pro') {
-        refreshGrokQuota(false);
       }
       return;
     } else if (act === 'tz-toggle') {
@@ -4603,103 +3463,6 @@
     } else if (act === 'export-log') {
       await exportDiagnosticLog();
       return;
-    } else if (act === 'dismiss-onboard') {
-      if (ev.target.closest('[data-stop]') && !b.classList.contains('ob-close') && !b.classList.contains('ob-skip')) return;
-      ui.dismissOnboard = true;
-      ui.onboardModal = false;
-      logEvent('info', 'onboard.modal_dismissed', {});
-      syncMount();
-    } else if (act === 'celebrate-next-spirit') {
-      ui.celebrateStep = 'spirit';
-      if (ui.celebratePersonaDraft === undefined) {
-        ui.celebratePersonaDraft = (settings && settings.copilotPersona) || '';
-      }
-      render();
-      return;
-    } else if (act === 'celebrate-back') {
-      ui.celebrateStep = 'welcome';
-      render();
-      return;
-    } else if (act === 'celebrate-persona-chip') {
-      const chip = String(v || '').trim();
-      if (!chip) return;
-      const ta = shadow.querySelector('[data-celeb-persona]');
-      const cur = String(ta ? ta.value : (ui.celebratePersonaDraft !== undefined ? ui.celebratePersonaDraft : (settings && settings.copilotPersona) || '')).trim();
-      const parts = cur ? cur.split(/[；;]+/).map((s) => s.trim()).filter(Boolean) : [];
-      const idx = parts.indexOf(chip);
-      if (idx < 0) parts.push(chip);
-      else parts.splice(idx, 1);
-      ui.celebratePersonaDraft = parts.join(V.L('；', '; ')).slice(0, 2000);
-      if (ta) {
-        ta.value = ui.celebratePersonaDraft;
-        ta.focus();
-      }
-      if (shadow) {
-        shadow.querySelectorAll('.celeb-spirit-card').forEach((card) => {
-          const on = parts.includes(String(card.dataset.v || '').trim());
-          card.classList.toggle('on', on);
-          card.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
-      }
-      return;
-    } else if (act === 'celebrate-save-spirit' || act === 'celebrate-open-api' || act === 'celebrate-open-pro') {
-      const ta = shadow.querySelector('[data-celeb-persona]');
-      const raw = ta ? ta.value : (ui.celebratePersonaDraft !== undefined ? ui.celebratePersonaDraft : (settings && settings.copilotPersona) || '');
-      const cleaned = C ? C.normalizePersona(raw) : String(raw || '').trim().slice(0, 2000);
-      settings = await S.saveSettings({ copilotPersona: cleaned });
-      scheduleAutoCloudSync();
-      ui.celebrateModal = false;
-      ui.celebrateStep = 'welcome';
-      ui.celebratePersonaDraft = undefined;
-      if (handle && acct && (!acct.onboardCelebrated || !acct.onboardHomeHintPending)) {
-        acct = await S.update(handle, (a) => {
-          a.onboardCelebrated = true;
-          a.onboardHomeHintPending = true;
-        });
-      }
-      logEvent('info', 'onboard.spirit_saved', { hasPersona: !!cleaned, openApi: act === 'celebrate-open-api', openPro: act === 'celebrate-open-pro' });
-      if (act === 'celebrate-open-api') {
-        ui.showSettings = true;
-        ui.settingsTab = 'spirit';
-        ui.collapsed = false;
-        syncMount();
-        setTimeout(() => {
-          const el = shadow && shadow.querySelector('[data-set-choice="aiProvider"]');
-          if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        }, 60);
-        return;
-      }
-      if (act === 'celebrate-open-pro') {
-        ui.showPro = true;
-        ui.showSettings = false;
-        ui.proNote = '';
-        ui.proErr = false;
-        ui.collapsed = false;
-        syncMount();
-        return;
-      }
-      if (!HOME_PATH.test(location.pathname)) {
-        location.assign('https://x.com/home');
-        return;
-      }
-      syncMount();
-    } else if (act === 'dismiss-celebrate' || act === 'celebrate-home') {
-      if (act === 'dismiss-celebrate' && ev.target.closest('[data-stop]') && !b.classList.contains('ob-close') && !b.classList.contains('celeb-btn')) return;
-      ui.celebrateModal = false;
-      ui.celebrateStep = 'welcome';
-      ui.celebratePersonaDraft = undefined;
-      if (handle && acct && (!acct.onboardCelebrated || !acct.onboardHomeHintPending)) {
-        acct = await S.update(handle, (a) => {
-          a.onboardCelebrated = true;
-          a.onboardHomeHintPending = true;
-        });
-      }
-      logEvent('info', 'onboard.celebrate_done', { goHome: act === 'celebrate-home' });
-      if (act === 'celebrate-home' && !HOME_PATH.test(location.pathname)) {
-        location.assign('https://x.com/home');
-        return;
-      }
-      syncMount();
     } else if (act === 'set-choice') {
       const grp = b.closest('[data-set-choice]');
       if (grp) {
@@ -4708,11 +3471,8 @@
         if (grp.dataset.setChoice === 'aiProvider') {
           const box = shadow.querySelector('[data-api-box]');
           if (box) box.classList.toggle('hidden', v !== 'openai-compatible');
-          const proBox = shadow.querySelector('[data-pro-ai-box]');
-          if (proBox) proBox.classList.toggle('hidden', v !== 'xguru-pro');
           const grokBox = shadow.querySelector('[data-grok-quota-box]');
-          if (grokBox) grokBox.classList.toggle('hidden', v === 'openai-compatible' || v === 'xguru-pro');
-          if (v === 'x-grok') refreshGrokQuota(false);
+          if (grokBox) grokBox.classList.toggle('hidden', v === 'openai-compatible');
         }
       }
       return;
@@ -4721,7 +3481,6 @@
       return;
     } else if (act === 'copilot-open-ai-settings') {
       if (ui.copilot) ui.copilot.open = false;
-      ui.showPro = false;
       ui.showSettings = true;
       ui.settingsTab = 'spirit';
       if (S.loadAiKey) {
@@ -4732,449 +3491,22 @@
       }
       renderCopilotPortal();
       render();
-      refreshGrokQuota(false);
-      return;
-    } else if (act === 'pro-connect') {
-      const inp = shadow && shadow.querySelector('[data-pro-token-inp]');
-      const token = String(inp ? inp.value : '').trim();
-      if (!/^xgp_[a-f0-9]{32}$/i.test(token)) {
-        ui.proErr = true;
-        ui.proNote = V.L('请输入有效的 xgp_ 开头 Pro Token', 'Enter a valid Pro Token starting with xgp_');
-        render();
-        return;
-      }
-      ui.proBusy = true;
-      ui.proErr = false;
-      ui.proNote = '';
-      render();
-      chrome.runtime.sendMessage({ type: 'xguru:pro-status', token }, async (res) => {
-        ui.proBusy = false;
-        if (!res || !res.ok || !res.data || !res.data.active) {
-          ui.proErr = true;
-          ui.proNote = (res && res.error) || V.L('订阅未激活或 Token 无效', 'Subscription inactive or invalid token');
-          render();
-          return;
-        }
-        if (S.saveProToken) await S.saveProToken(token);
-        settings = await S.saveSettings({
-          proActive: true,
-          proEmail: res.data.email || '',
-          proPlan: res.data.plan || 'pro',
-          proPeriodEnd: res.data.currentPeriodEnd || '',
-          proSyncedAt: res.data.syncUpdatedAt || '',
-        });
-        ui.officialPacks = null;
-        ui.officialPacksMode = '';
-        ui.proErr = false;
-        ui.proNote = V.L('已激活 XGuru Pro，可直接云端备份或启用托管 AI', 'XGuru Pro activated!');
-        formulaFailUntil.clear();
-        render();
-        scheduleTopFormulaCheck(600);
-        if (res.data.syncUpdatedAt) {
-          runProCloudPull({ silent: false, prefixNote: V.L('已激活 XGuru Pro，并已自动恢复云端数据', 'XGuru Pro active — restored cloud backup') });
-        } else {
-          const localBms = (acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list.length : 0;
-          if (localBms > 0 || (settings && settings.copilotPersona)) {
-            scheduleAutoCloudSync(800);
-          }
-        }
-      });
-      return;
-    } else if (act === 'pro-disconnect') {
-      if (S.saveProToken) await S.saveProToken('');
-      ui.officialPacks = null;
-      ui.officialPacksMode = '';
-      const fallbackProvider = settings && settings.aiProvider === 'xguru-pro' ? 'x-grok' : (settings && settings.aiProvider);
-      settings = await S.saveSettings({
-        proActive: false,
-        proEmail: '',
-        proPlan: '',
-        proPeriodEnd: '',
-        aiProvider: fallbackProvider || 'x-grok',
-      });
-      ui.proErr = false;
-      ui.proNote = V.L('已断开 Pro 连接，本机数据与免费功能不受影响', 'Disconnected Pro (local data preserved)');
-      render();
-      return;
-    } else if (act === 'pro-sync-push') {
-      await runProCloudPush({ silent: false });
-      return;
-    } else if (act === 'pro-sync-pull') {
-      await runProCloudPull({ silent: false });
-      return;
-    } else if (act === 'pro-open-packs') {
-      ui.showPro = false;
-      ui.bmDetailHandle = null;
-      ui.bmAddOpen = false;
-      ui.bmPackMode = 'official';
-      ui.bmPackNotice = '';
-      settings = await S.saveSettings({ panelTab: 'benchmarks' });
-      render();
-      loadOfficialPacksCatalog({ force: false });
       return;
     } else if (act === 'panel-tab') {
       settings = await S.saveSettings({ panelTab: v });
-      if (v === 'radar') checkRadarAutoSync();
-      else if (v === 'benchmarks') checkBenchmarkAutoSync();
-      else if (v === 'me') scheduleTopFormulaCheck(600);
     } else if (act === 'radar-filter') {
       settings = await S.saveSettings({ radarFilter: v });
     } else if (act === 'radar-sync') {
-      triggerRadarSync('manual');
+      triggerRadarSync();
       return;
-    } else if (act === 'bm-track') {
-      settings = await S.saveSettings({ bmTrack: v });
-    } else if (act === 'bm-toggle-add') {
-      const hasBms = !!(acct && acct.benchmarks && Array.isArray(acct.benchmarks.list) && acct.benchmarks.list.length);
-      const curOpen = ui.bmAddOpen != null ? Boolean(ui.bmAddOpen) : !hasBms;
-      ui.bmAddOpen = !curOpen;
-      ui.bmAddError = '';
-    } else if (act === 'bm-add-submit') {
-      const inp = shadow.querySelector('[data-bm-input]');
-      const raw = inp ? inp.value : '';
-      const h = B ? B.normalizeHandle(raw) : null;
-      if (!h) {
-        ui.bmAddError = V.L('请输入有效的 @handle 或 x.com 主页链接', 'Enter a valid @handle or x.com URL');
-        render();
-        return;
-      }
-      const now = Date.now();
-      let created = null;
-      acct = await S.update(handle, (a) => {
-        created = B.addBenchmark(a, { handle: h, track: (settings && settings.bmTrack !== 'all') ? settings.bmTrack : 'custom' }, now);
-      });
-      ui.bmAddError = '';
-      ui.bmAddOpen = false;
-      render();
-      if (created) {
-        fetchBenchmarkOne(created.handle);
-        scheduleAutoCloudSync();
-      }
-      return;
-    } else if (act === 'bm-add-preset' || act === 'bm-quick-add' || act === 'bm-cand-add') {
-      if (!B || !v) return;
-      const now = Date.now();
-      const preset = B.PRESET_CREATORS.find((p) => p.handle.toLowerCase() === v.toLowerCase());
-      const fromRadar = act === 'bm-quick-add' && acct && acct.radar && acct.radar.items.find((t) => String(t.authorHandle || '').toLowerCase() === v.toLowerCase());
-      const fromCand = act === 'bm-cand-add' && acct && acct.benchmarks && acct.benchmarks.candidates.find((c) => c.handle.toLowerCase() === v.toLowerCase());
-      const activeTrack = (settings && settings.bmTrack && settings.bmTrack !== 'all') ? settings.bmTrack : 'custom';
-      const candMeta = Object.assign({}, fromCand || { handle: v }, {
-        track: (fromCand && fromCand.track && fromCand.track !== 'custom') ? fromCand.track : activeTrack,
-      });
-      const meta = preset || (fromRadar ? {
-        handle: fromRadar.authorHandle,
-        name: fromRadar.authorName,
-        avatar: fromRadar.authorAvatar,
-        userId: fromRadar.authorUserId,
-        followers: fromRadar.authorFollowers,
-      } : (act === 'bm-cand-add' ? candMeta : { handle: v }));
-      acct = await S.update(handle, (a) => {
-        B.addBenchmark(a, meta, now);
-      });
-      scheduleAutoCloudSync();
-      render();
-      fetchBenchmarkOne(meta.handle || v);
-      scheduleAutoCloudSync();
-      return;
-    } else if (act === 'bm-add-track') {
-      if (!B || !v) return;
-      const now = Date.now();
-      acct = await S.update(handle, (a) => { B.addPresetTrack(a, v, now); });
-      ui.bmAddOpen = false;
-      render();
-      const stale = B.pickNextStaleBenchmarks(acct, now, { staleMs: 60000, maxCount: 4 });
-      if (stale.length) syncBenchmarkBatch(stale);
-      scheduleAutoCloudSync();
-      return;
-    } else if (act === 'bm-toggle-cand') {
-      ui.bmCandOpen = !ui.bmCandOpen;
-    } else if (act === 'bm-cand-dismiss') {
-      if (B && v) acct = await S.update(handle, (a) => { B.dismissCandidate(a, v); });
-    } else if (act === 'bm-open') {
-      ui.bmDetailHandle = v;
-      ui.bmStyleEditing = false;
-      ui.bmStyleDraft = '';
-      ui.bmStyleError = '';
-      ui.bmPackMode = null;
-      render();
-      const bm = B && acct ? B.findBenchmark(acct, v) : null;
-      if (bm && !B.isCacheFresh(bm, Date.now())) fetchBenchmarkOne(bm.handle);
-      return;
-    } else if (act === 'bm-back') {
-      ui.bmDetailHandle = null;
-      ui.bmStyleEditing = false;
-      ui.bmStyleDraft = '';
-      ui.bmStyleError = '';
-    } else if (act === 'bm-write-as') {
-      const bm = B && acct && v ? B.findBenchmark(acct, v) : null;
-      if (!bm) return;
-      openCopilotForSource(
-        { sourceType: 'bm-free', authorHandle: bm.handle, authorName: bm.name || bm.handle, text: '' },
-        'voice_native',
-        { voiceHandle: bm.handle, freeWrite: true }
-      );
-      return;
-    } else if (act === 'bm-style-extract') {
-      if (v) extractStyleCardForBenchmark(v);
-      return;
-    } else if (act === 'bm-style-edit') {
-      const bm = B && acct && v ? B.findBenchmark(acct, v) : null;
-      ui.bmStyleEditing = true;
-      ui.bmStyleDraft = (bm && bm.styleCard && bm.styleCard.text) || '';
-      ui.bmStyleError = '';
-    } else if (act === 'bm-style-cancel') {
-      ui.bmStyleEditing = false;
-      ui.bmStyleDraft = '';
-      ui.bmStyleError = '';
-    } else if (act === 'bm-style-clear') {
-      if (B && handle && acct && v) {
-        acct = await S.update(handle, (a) => {
-          B.saveBenchmarkStyleCard(a, v, '', { now: Date.now(), isEdited: true });
-        });
-        scheduleAutoCloudSync();
-      }
-      ui.bmStyleEditing = false;
-      ui.bmStyleDraft = '';
-      ui.bmStyleError = '';
-    } else if (act === 'bm-style-save') {
-      const inp = shadow && shadow.querySelector('.bm-style-inp');
-      const rawVal = inp ? inp.value : ui.bmStyleDraft;
-      if (B && handle && acct && v) {
-        acct = await S.update(handle, (a) => {
-          B.saveBenchmarkStyleCard(a, v, rawVal, { now: Date.now(), isEdited: true });
-        });
-        scheduleAutoCloudSync();
-      }
-      ui.bmStyleEditing = false;
-      ui.bmStyleDraft = '';
-      ui.bmStyleError = '';
-    } else if (act === 'bm-pack-export-open') {
-      const next = ui.bmPackMode === 'export' ? null : 'export';
-      ui.bmPackMode = next;
-      ui.bmPackNotice = '';
-      if (next === 'export') {
-        const list = (acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list : [];
-        ui.bmPackSelected = list.map((item) => String(item && item.handle || '').toLowerCase()).filter(Boolean);
-      }
-    } else if (act === 'bm-pack-import-open') {
-      const next = ui.bmPackMode === 'import' ? null : 'import';
-      ui.bmPackMode = next;
-      ui.bmPackNotice = '';
-      ui.bmPackInput = '';
-      ui.bmPackUpdateCards = false;
-    } else if (act === 'bm-pack-official-open') {
-      const next = ui.bmPackMode === 'official' ? null : 'official';
-      ui.bmPackMode = next;
-      ui.bmPackNotice = '';
-      render();
-      if (next === 'official') loadOfficialPacksCatalog({ force: false });
-      return;
-    } else if (act === 'bm-pack-official-refresh') {
-      ui.bmPackNotice = '';
-      loadOfficialPacksCatalog({ force: true });
-      return;
-    } else if (act === 'bm-pack-official-install') {
-      if (!B || !handle || !acct) return;
-      const packs = Array.isArray(ui.officialPacks) ? ui.officialPacks : [];
-      const pack = packs.find((p) => p && p.id === v);
-      if (!settings || !settings.proActive || !pack || !Array.isArray(pack.creators) || !pack.creators.length) {
-        ui.showPro = true;
-        render();
-        return;
-      }
-      const now = Date.now();
-      const lang = V.resolveLang(settings && settings.lang);
-      const packTitle = lang === 'en' ? (pack.titleEn || pack.titleZh || pack.id) : (pack.titleZh || pack.titleEn || pack.id);
-      let res = { addedHandles: [], updatedHandles: [], skippedHandles: [] };
-      acct = await S.update(handle, (a) => {
-        res = B.importBenchmarkPack(a, { title: packTitle, creators: pack.creators }, {
-          updateExistingStyleCard: true,
-          now,
-        });
-      });
-      const addedCount = res.addedHandles.length;
-      const cardCount = pack.creators.filter((c) => c && c.styleCard).length;
-      ui.bmPackNotice = addedCount > 0
-        ? V.L(
-          `已导入「${packTitle}」：新增 ${addedCount} 位，已同步 ${cardCount} 张风格卡`,
-          `Installed "${packTitle}": +${addedCount} creators, ${cardCount} style cards synced`
-        )
-        : V.L(
-          `已刷新「${packTitle}」：全部 ${res.updatedHandles.length || cardCount} 位风格卡已同步最新`,
-          `Updated "${packTitle}": ${res.updatedHandles.length || cardCount} style cards refreshed`
-        );
-      ui.bmAddOpen = false;
-      render();
-      scheduleAutoCloudSync();
-      if (res.addedHandles.length && !isRateLimited()) {
-        const targets = res.addedHandles
-          .slice(0, 8)
-          .map((h) => B.findBenchmark(acct, h))
-          .filter(Boolean);
-        if (targets.length) syncBenchmarkBatch(targets);
-      }
-      return;
-    } else if (act === 'bm-pack-close') {
-      ui.bmPackMode = null;
-      ui.bmPackNotice = '';
-    } else if (act === 'bm-pack-toggle-item') {
-      const low = String(v || '').toLowerCase();
-      if (!low) return;
-      const list = (acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list : [];
-      const cur = Array.isArray(ui.bmPackSelected)
-        ? ui.bmPackSelected.slice()
-        : list.map((item) => String(item && item.handle || '').toLowerCase()).filter(Boolean);
-      const idx = cur.indexOf(low);
-      if (idx >= 0) cur.splice(idx, 1);
-      else cur.push(low);
-      ui.bmPackSelected = cur;
-      ui.bmPackNotice = '';
-    } else if (act === 'bm-pack-toggle-cards') {
-      ui.bmPackIncludeCards = b.tagName === 'INPUT' ? Boolean(b.checked) : !(ui.bmPackIncludeCards !== false);
-      ui.bmPackNotice = '';
-      return;
-    } else if (act === 'bm-pack-toggle-update-cards') {
-      ui.bmPackUpdateCards = b.tagName === 'INPUT' ? Boolean(b.checked) : !ui.bmPackUpdateCards;
-      return;
-    } else if (act === 'bm-pack-copy') {
-      if (!B || !acct) return;
-      const list = (acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list : [];
-      const selSet = Array.isArray(ui.bmPackSelected)
-        ? new Set(ui.bmPackSelected.map((x) => String(x || '').toLowerCase()))
-        : new Set(list.map((x) => String(x && x.handle || '').toLowerCase()));
-      const selected = list.filter((item) => item && selSet.has(String(item.handle || '').toLowerCase()));
-      if (!selected.length) return;
-      const lang = V.resolveLang(settings && settings.lang);
-      const pack = B.exportBenchmarkPack(selected, {
-        includeStyleCards: ui.bmPackIncludeCards !== false,
-        lang,
-      });
-      const copied = await copyTextToClipboard(pack.shareText);
-      ui.bmPackNotice = copied
-        ? V.L(`已复制 ${pack.count} 位分身包，可直接发给好友或微信群`, `Copied ${pack.count}-creator pack — paste to share`)
-        : V.L('复制失败，请检查浏览器剪贴板权限', 'Copy failed — check clipboard permission');
-    } else if (act === 'bm-pack-confirm-import') {
-      if (!B || !handle || !acct) return;
-      const inp = shadow && shadow.querySelector('.bm-pack-inp');
-      const raw = inp ? inp.value : ui.bmPackInput;
-      const parsed = B.parseBenchmarkPack(raw);
-      if (!parsed || !parsed.ok) {
-        ui.bmPackNotice = V.L('未识别到有效的分身分享码', 'Invalid share pack code');
-        render();
-        return;
-      }
-      const now = Date.now();
-      let res = { addedHandles: [], updatedHandles: [], skippedHandles: [] };
-      acct = await S.update(handle, (a) => {
-        res = B.importBenchmarkPack(a, parsed, {
-          updateExistingStyleCard: Boolean(ui.bmPackUpdateCards),
-          now,
-        });
-      });
-      ui.bmPackInput = '';
-      ui.bmPackMode = null;
-      ui.bmAddOpen = false;
-      ui.bmPackNotice = '';
-      render();
-      scheduleAutoCloudSync();
-      if (res.addedHandles.length && !isRateLimited()) {
-        const targets = res.addedHandles
-          .slice(0, 8)
-          .map((h) => B.findBenchmark(acct, h))
-          .filter(Boolean);
-        if (targets.length) syncBenchmarkBatch(targets);
-      }
-      return;
-    } else if (act === 'bm-refresh-one') {
-      if (v) fetchBenchmarkOne(v);
-      return;
-    } else if (act === 'bm-remove') {
-      if (B && v) {
-        acct = await S.update(handle, (a) => { B.removeBenchmark(a, v); });
-        ui.bmDetailHandle = null;
-        scheduleAutoCloudSync();
-      }
-    } else if (act === 'bm-sync-all') {
-      const list = (acct && acct.benchmarks && acct.benchmarks.list) || [];
-      if (list.length) syncBenchmarkBatch(list.slice(0, 8));
-      return;
-    } else if (act === 'bm-range') {
-      settings = await S.saveSettings({ bmRange: Number(v) === 30 ? 30 : 7 });
-    } else if (act === 'bm-sort') {
-      settings = await S.saveSettings({ bmSort: v === 'velocity' ? 'velocity' : 'views' });
     } else if (act === 'copilot-open') {
       let src = null;
       const srcKind = b.dataset.src;
       if (srcKind === 'radar' && acct && acct.radar) {
         const hit = (acct.radar.items || []).find((t) => String(t.id) === String(v));
         if (hit) src = Object.assign({}, hit, { sourceType: 'radar' });
-      } else if (srcKind === 'bm' && acct && B) {
-        const bm = B.findBenchmark(acct, b.dataset.bm);
-        const hit = bm && (bm.posts || []).find((p) => String(p.id) === String(v));
-        if (hit) src = Object.assign({}, hit, { authorHandle: bm.handle, authorName: bm.name, sourceType: 'bm' });
       }
       if (src) openCopilotForSource(src, settings && settings.copilotTemplate);
-      return;
-    } else if (act === 'copilot-voice') {
-      if (!ui.copilot || ui.copilot.loading) return;
-      await switchCopilotVoice(v || '');
-      return;
-    } else if (act === 'copilot-voice-refresh') {
-      const targetH = v || (ui.copilot && ui.copilot.voiceHandle);
-      if (targetH) fetchBenchmarkOne(targetH);
-      return;
-    } else if (act === 'copilot-go-bm') {
-      if (ui.copilot) ui.copilot.open = false;
-      ui.bmDetailHandle = null;
-      ui.bmAddOpen = true;
-      settings = await S.saveSettings({ panelTab: 'benchmarks' });
-      render();
-      return;
-    } else if (act === 'copilot-quick-voice-toggle') {
-      if (!ui.copilot) return;
-      ui.copilot.quickVoiceOpen = !ui.copilot.quickVoiceOpen;
-      ui.copilot.quickVoiceError = '';
-      renderCopilotUi();
-      return;
-    } else if (act === 'copilot-quick-voice-submit' || act === 'copilot-quick-voice-author') {
-      if (!ui.copilot || !B || !handle || !acct) return;
-      const rootScope = copilotWrap && copilotWrap.contains(b) ? copilotShadow : shadow;
-      const inp = rootScope && rootScope.querySelector('.cp-quick-voice-inp');
-      const raw = act === 'copilot-quick-voice-author' ? v : (inp ? inp.value : ui.copilot.quickVoiceDraft);
-      const h = B.normalizeHandle(raw);
-      if (!h) {
-        ui.copilot.quickVoiceError = V.L('请输入有效的 @handle 或主页链接', 'Enter a valid @handle or x.com URL');
-        renderCopilotUi();
-        return;
-      }
-      const now = Date.now();
-      const src = ui.copilot.source || {};
-      const meta = { handle: h, track: 'custom' };
-      if (src.authorHandle && src.authorHandle.toLowerCase() === h.toLowerCase() && src.authorName) {
-        meta.name = src.authorName;
-      }
-      acct = await S.update(handle, (a) => {
-        B.addBenchmark(a, meta, now);
-      });
-      scheduleAutoCloudSync();
-      ui.copilot.quickVoiceDraft = '';
-      ui.copilot.quickVoiceOpen = false;
-      ui.copilot.quickVoiceError = '';
-      await switchCopilotVoice(h);
-      return;
-    } else if (act === 'copilot-style-card-open') {
-      const targetH = v || (ui.copilot && ui.copilot.voiceHandle);
-      const bm = B && acct && targetH ? B.findBenchmark(acct, targetH) : null;
-      if (!bm) return;
-      if (!bm.styleCard || !String(bm.styleCard.text || '').trim()) {
-        extractStyleCardForBenchmark(bm.handle);
-        return;
-      }
-      if (ui.copilot) ui.copilot.open = false;
-      ui.bmDetailHandle = bm.handle;
-      ui.bmStyleEditing = false;
-      settings = await S.saveSettings({ panelTab: 'benchmarks' });
-      render();
       return;
     } else if (act === 'copilot-tpl') {
       if (!ui.copilot || !v || ui.copilot.templateId === v) return;
@@ -5182,9 +3514,7 @@
       ui.copilot.templateId = v;
       tryRestoreCachedDraft();
       const isReply = ui.copilot.mode === 'reply' || Boolean(ui.copilot.source && ui.copilot.source.isReply);
-      if (v !== 'voice_native') {
-        settings = await S.saveSettings(isReply ? { copilotReplyTemplate: v } : { copilotTemplate: v });
-      }
+      settings = await S.saveSettings(isReply ? { copilotReplyTemplate: v } : { copilotTemplate: v });
       renderCopilotUi();
       return;
     } else if (act === 'copilot-start' || act === 'copilot-tpl-regen') {
@@ -5233,62 +3563,6 @@
           normTopic(ui.copilot.topic) !== normTopic(ui.copilot.generatedTopic))
       );
       generateCopilotDraft(!switched);
-      return;
-    } else if (act === 'copilot-breakdown-regen') {
-      if (!ui.copilot || ui.copilot.loading) return;
-      generateCopilotBreakdown(true);
-      return;
-    } else if (act === 'copilot-breakdown-copy') {
-      if (!ui.copilot || !ui.copilot.breakdown) return;
-      const copyStr = formatBreakdownCopyText(ui.copilot.breakdown);
-      if (!copyStr) return;
-      try {
-        if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(copyStr);
-        }
-        ui.copilot.fillNote = V.L('已复制爆款拆解', 'Breakdown copied');
-        ui.copilot.fillNoteKind = '';
-      } catch (e) {
-        ui.copilot.fillNote = V.L('复制失败，请手动选中复制', 'Copy failed — please copy manually');
-        ui.copilot.fillNoteKind = 'err';
-      }
-      renderCopilotUi();
-      return;
-    } else if (act === 'copilot-breakdown-to-draft') {
-      if (!ui.copilot || !ui.copilot.breakdown) return;
-      const cp = ui.copilot;
-      const bd = cp.breakdown;
-      const lang = V.resolveLang(settings && settings.lang);
-      const angleSeed = (C && typeof C.buildBreakdownIdeaSeed === 'function')
-        ? C.buildBreakdownIdeaSeed(bd, lang)
-        : String(bd.formula || bd.hook || bd.reuse || bd.why || bd.raw || '').trim();
-      const maxIdea = C && C.MAX_IDEA_LEN ? C.MAX_IDEA_LEN : 500;
-      const voiceHandle = resolveInitialVoiceHandle();
-      cp.mode = 'post';
-      cp.freeWrite = false;
-      cp.fromBreakdown = true;
-      cp.source = Object.assign({}, cp.source || {}, { isReply: false });
-      cp.voiceHandle = voiceHandle;
-      cp.templateId = voiceHandle ? 'voice_native' : ((settings && settings.copilotTemplate) || 'contrarian');
-      cp.generatedTemplateId = '';
-      cp.generatedVoiceHandle = '';
-      cp.generatedIdea = '';
-      cp.generatedTopic = '';
-      cp.topic = '';
-      cp.idea = angleSeed.slice(0, maxIdea);
-      cp.loading = false;
-      cp.error = '';
-      cp.needWarmup = false;
-      cp.fillNote = '';
-      cp.fillNoteKind = '';
-      cp.drafts = [];
-      cp.angles = [];
-      cp.text = '';
-      cp.userEdited = false;
-      renderCopilotUi();
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => focusTopicInputAtEnd());
-      }
       return;
     } else if (act === 'copilot-persona-toggle') {
       if (!ui.copilot) return;
@@ -5371,7 +3645,7 @@
           const grp = replyEl.querySelector('[role="group"]');
           if (grp && grp.querySelectorAll) {
             replyButton = [...grp.querySelectorAll('button, [role="button"]')]
-              .find((el) => !el.hasAttribute('data-xguru-write-btn')) || null;
+              .find((el) => !el.hasAttribute('data-xdata-write-btn')) || null;
           }
         }
       }
@@ -5435,55 +3709,10 @@
       if (isPanelAllowed() && handle && acct && settings) render();
       else renderCopilotPortal();
       return;
-    } else if (act === 'copilot-mute-toggle') {
-      if (ui.copilot) ui.copilot.muteMenuOpen = !ui.copilot.muteMenuOpen;
-      if (isPanelAllowed() && handle && acct && settings) render();
-      else renderCopilotPortal();
-      return;
-    } else if (act === 'copilot-snooze') {
-      if (C && handle && acct) {
-        const now = Date.now();
-        const until = typeof C.calcSnoozeUntil === 'function'
-          ? C.calcSnoozeUntil(v === '2h' ? '2h' : 'today', now, currentTz())
-          : now + (v === '2h' ? 2 : 24) * 3600000;
-        acct = await S.update(handle, (a) => {
-          C.ensureCopilotState(a).mutedUntil = until;
-        });
-      }
-      if (ui.copilot) {
-        ui.copilot.open = false;
-        ui.copilot.muteMenuOpen = false;
-      }
-    } else if (act === 'copilot-peek-freq') {
-      const nextFreq = v === 'low' ? 'low' : 'normal';
-      settings = await S.saveSettings({ copilotPeekFreq: nextFreq });
-      if (ui.copilot) {
-        ui.copilot.muteMenuOpen = false;
-        ui.copilot.fillNoteKind = '';
-        ui.copilot.fillNote = nextFreq === 'low'
-          ? V.L('已降低自动弹出频率（每天最多 1 次，仅大爆点提醒）', 'Switched to low frequency (max 1/day, major hits only)')
-          : V.L('已恢复小精灵正常提醒频率', 'Restored normal alert frequency');
-      }
-      if (isPanelAllowed() && handle && acct && settings) render();
-      else renderCopilotPortal();
-      return;
     } else if (act === 'copilot-peek-off') {
       settings = await S.saveSettings({ copilotAutoPeek: false });
       if (ui.copilot) {
         ui.copilot.open = false;
-        ui.copilot.muteMenuOpen = false;
-      }
-    } else if (act === 'copilot-mute') {
-      if (C && handle && acct) {
-        const now = Date.now();
-        const until = typeof C.calcSnoozeUntil === 'function' ? C.calcSnoozeUntil('today', now, currentTz()) : now + 24 * 3600000;
-        acct = await S.update(handle, (a) => {
-          C.ensureCopilotState(a).mutedUntil = until;
-        });
-      }
-      if (ui.copilot) {
-        ui.copilot.open = false;
-        ui.copilot.muteMenuOpen = false;
       }
     } else if (act === 'reply-guard-open') {
       openReplyGuardModal();
@@ -5510,82 +3739,9 @@
       const k = b.dataset.k;
       if (k === 'replyGuardWindowHours' || k === 'replyGuardBatchLimit') {
         settings = await S.saveSettings({ [k]: Number(v) });
-      } else if (k === 'replyGuardPeekFreq') {
-        settings = await S.saveSettings({ replyGuardPeekFreq: v === 'low' ? 'low' : 'normal' });
       }
       renderRgModalPortal();
       renderSoon();
-      return;
-    } else if (act === 'rg-voice') {
-      const cleanVoice = String(v || '').replace(/^@+/, '').trim();
-      settings = await S.saveSettings({ replyGuardVoiceHandle: cleanVoice });
-      if (cleanVoice && B && handle && acct) {
-        const bm = B.findBenchmark(acct, cleanVoice);
-        if (bm) {
-          acct = await S.update(handle, (a) => {
-            B.markBenchmarkVoiceUsed(a, bm.handle, Date.now());
-          });
-          if ((!Array.isArray(bm.posts) || !bm.posts.length) && !isRateLimited()) {
-            fetchBenchmarkOne(bm.handle);
-          }
-        }
-      }
-      renderRgModalPortal();
-      renderSoon();
-      return;
-    } else if (act === 'rg-quick-voice-toggle') {
-      if (!ui.replyGuard) return;
-      ui.replyGuard.quickVoiceOpen = !ui.replyGuard.quickVoiceOpen;
-      ui.replyGuard.quickVoiceError = '';
-      renderRgModalPortal();
-      return;
-    } else if (act === 'rg-quick-voice-submit') {
-      if (!ui.replyGuard || !B || !handle || !acct) return;
-      const inp = rgShadow && rgShadow.querySelector('.cp-quick-voice-inp');
-      const h = B.normalizeHandle(inp ? inp.value : ui.replyGuard.quickVoiceDraft);
-      if (!h) {
-        ui.replyGuard.quickVoiceError = V.L('请输入有效的 @handle 或主页链接', 'Enter a valid @handle or x.com URL');
-        renderRgModalPortal();
-        return;
-      }
-      acct = await S.update(handle, (a) => {
-        B.addBenchmark(a, { handle: h, track: 'custom' }, Date.now());
-        B.markBenchmarkVoiceUsed(a, h, Date.now());
-      });
-      settings = await S.saveSettings({ replyGuardVoiceHandle: h });
-      ui.replyGuard.quickVoiceDraft = '';
-      ui.replyGuard.quickVoiceOpen = false;
-      ui.replyGuard.quickVoiceError = '';
-      if (!isRateLimited()) fetchBenchmarkOne(h);
-      renderRgModalPortal();
-      renderSoon();
-      return;
-    } else if (act === 'rg-voice-refresh') {
-      const targetH = v || (settings && settings.replyGuardVoiceHandle);
-      if (targetH) fetchBenchmarkOne(targetH);
-      return;
-    } else if (act === 'rg-style-card-open') {
-      const targetH = v || (settings && settings.replyGuardVoiceHandle);
-      const bm = B && acct && targetH ? B.findBenchmark(acct, targetH) : null;
-      if (!bm) return;
-      if (!bm.styleCard || !String(bm.styleCard.text || '').trim()) {
-        extractStyleCardForBenchmark(bm.handle);
-        return;
-      }
-      closeReplyGuardSettingsModal();
-      ui.showSettings = false;
-      ui.bmDetailHandle = bm.handle;
-      ui.bmStyleEditing = false;
-      settings = await S.saveSettings({ panelTab: 'benchmarks' });
-      render();
-      return;
-    } else if (act === 'rg-go-bm') {
-      closeReplyGuardSettingsModal();
-      ui.showSettings = false;
-      ui.bmDetailHandle = null;
-      ui.bmAddOpen = true;
-      settings = await S.saveSettings({ panelTab: 'benchmarks' });
-      render();
       return;
     } else if (act === 'rg-open-modal') {
       openReplyGuardModal();
@@ -5593,7 +3749,6 @@
     } else if (act === 'rg-peek-close') {
       if (ui.replyGuard) {
         ui.replyGuard.peekOpen = false;
-        ui.replyGuard.muteMenuOpen = false;
       }
       renderCopilotPortal();
       return;
@@ -5606,7 +3761,6 @@
     } else if (act === 'rg-open-settings') {
       closeReplyGuardModal();
       ui.showSettings = true;
-      ui.showPro = false;
       ui.settingsTab = 'spirit';
       openReplyGuardSettingsModal();
       syncMount();
@@ -5655,45 +3809,12 @@
       if (ui.replyGuard) ui.replyGuard.stopRequested = true;
       renderRgModalPortal();
       return;
-    } else if (act === 'rg-mute-toggle') {
-      if (ui.replyGuard) ui.replyGuard.muteMenuOpen = !ui.replyGuard.muteMenuOpen;
-      if (ui.replyGuard && ui.replyGuard.modalOpen) renderRgModalPortal();
-      else renderCopilotPortal();
-      return;
-    } else if (act === 'rg-snooze') {
-      if (RG && handle && acct) {
-        const now = Date.now();
-        const until = RG.calcSnoozeUntil(v === '2h' ? '2h' : 'today', now, currentTz());
-        acct = await S.update(handle, (a) => { RG.ensureReplyGuardState(a).mutedUntil = until; });
-      }
-      if (ui.replyGuard) {
-        ui.replyGuard.peekOpen = false;
-        ui.replyGuard.muteMenuOpen = false;
-        if (ui.replyGuard.modalOpen) closeReplyGuardModal();
-      }
-      renderCopilotPortal();
-    } else if (act === 'rg-peek-freq') {
-      const nextFreq = v === 'low' ? 'low' : 'normal';
-      settings = await S.saveSettings({ replyGuardPeekFreq: nextFreq });
-      if (ui.replyGuard) {
-        ui.replyGuard.muteMenuOpen = false;
-        ui.replyGuard.noticeKind = '';
-        ui.replyGuard.notice = nextFreq === 'low'
-          ? V.L('已降低评论巡检频率（每天最多 1 批）', 'Switched reply patrol to low frequency (max 1/day)')
-          : V.L('已恢复评论巡检正常频率', 'Restored normal reply patrol frequency');
-        if (ui.replyGuard.modalOpen) renderRgModalPortal();
-        else renderCopilotPortal();
-      }
-      return;
     } else if (act === 'rg-peek-off') {
       settings = await S.saveSettings({ replyGuardAutoPeek: false });
       if (ui.replyGuard) {
         ui.replyGuard.peekOpen = false;
-        ui.replyGuard.muteMenuOpen = false;
       }
       renderCopilotPortal();
-    } else if (act === 'set-rg-freq-normal') {
-      settings = await S.saveSettings({ replyGuardPeekFreq: 'normal' });
     } else if (act === 'rg-bl-add') {
       const inp = (rgShadow && rgShadow.querySelector('[data-rg-bl-inp]')) || (shadow && shadow.querySelector('[data-rg-bl-inp]'));
       const clean = RG && inp ? RG.normalizeHandle(inp.value) : '';
@@ -5714,8 +3835,6 @@
         renderRgModalPortal();
         return;
       }
-    } else if (act === 'set-peek-freq-normal') {
-      settings = await S.saveSettings({ copilotPeekFreq: 'normal' });
     } else if (act === 'copilot-close') {
       if (ui.copilot) ui.copilot.open = false;
     } else if (act === 'set-mode') {
@@ -5727,17 +3846,12 @@
       return;
     } else if (act === 'tab') {
       settings = await S.saveSettings({ tab: v });
-      scheduleTopFormulaCheck(600);
     } else if (act === 'range') {
       settings = await S.saveSettings({ range: Number(v) });
-      scheduleTopFormulaCheck(600);
     } else if (act === 'sort') {
       settings = await S.saveSettings({ sortBy: v });
-      scheduleTopFormulaCheck(600);
     } else if (act === 'save-settings') {
       const patch = {};
-      let clearCopilotMute = false;
-      let clearRgMute = false;
       shadow.querySelectorAll('input[data-set]').forEach((i) => {
         let n = Number(i.value);
         if (!Number.isFinite(n) || n <= 0) return;
@@ -5758,23 +3872,9 @@
       shadow.querySelectorAll('input[data-set-bool]').forEach((cb) => {
         const key = cb.dataset.setBool;
         if (key === 'copilotAutoPeek') {
-          if (cb.checked) {
-            patch.copilotAutoPeek = true;
-            clearCopilotMute = true;
-          } else if (cb.dataset.wasMuted === '1' && cb.dataset.changed !== '1') {
-            // 仅处于今日免打扰且用户未手动改开关时保留 24h 免打扰，不改成永久关闭
-          } else {
-            patch.copilotAutoPeek = false;
-          }
+          patch.copilotAutoPeek = !!cb.checked;
         } else if (key === 'replyGuardAutoPeek') {
-          if (cb.checked) {
-            patch.replyGuardAutoPeek = true;
-            clearRgMute = true;
-          } else if (cb.dataset.wasMuted === '1' && cb.dataset.changed !== '1') {
-            // 保持免打扰截止时间不变
-          } else {
-            patch.replyGuardAutoPeek = false;
-          }
+          patch.replyGuardAutoPeek = !!cb.checked;
         } else {
           patch[key] = !!cb.checked;
         }
@@ -5806,35 +3906,20 @@
           S.recordPostSnaps(a, a.posts || [], Date.now(), nextTz);
         });
       }
-      if (clearCopilotMute && C && handle && acct && acct.copilot && acct.copilot.mutedUntil > 0) {
-        acct = await S.update(handle, (a) => {
-          C.ensureCopilotState(a).mutedUntil = 0;
-        });
-      }
-      if (clearRgMute && RG && handle && acct && acct.replyGuard && acct.replyGuard.mutedUntil > 0) {
-        acct = await S.update(handle, (a) => {
-          RG.ensureReplyGuardState(a).mutedUntil = 0;
-        });
-      }
       ui.showSettings = false;
       ui.settingsTab = 'general';
-      formulaFailUntil.clear();
       syncMount();
       syncFeedWriteButtons();
       syncFeedVelocityBadges();
-      if (settings.copilotFeedBtn !== false || settings.feedVelocityBadge !== false) scheduleTimelineScan();
-      scheduleTopFormulaCheck(600);
+      if (settings.copilotFeedBtn === true || settings.feedVelocityBadge === true) scheduleTimelineScan();
     } else if (act === 'clear') {
-      if (!confirm(V.L('清空 蓝V大神 在本机保存的所有数据？', 'Clear all XGuru data stored on this device?'))) return;
+      if (!confirm(V.L('清空 xdata 在本机保存的所有数据？', 'Clear all xdata data stored on this device?'))) return;
       await S.clearAll();
       if (Log && typeof Log.clearLogs === 'function') await Log.clearLogs();
       settings = await S.loadSettings();
       acct = await S.load(handle);
       ui.showSettings = false;
       ui.settingsTab = 'general';
-      ui.dismissOnboard = false;
-      ui.dismissSpotlight = false;
-      ui.celebrateModal = false;
       ui.exportNote = '';
       await syncOnboardingState();
     }
@@ -5893,7 +3978,7 @@
       settings = Object.assign({}, S.DEFAULT_SETTINGS, changes.settings.newValue || {});
       syncFeedWriteButtons();
       syncFeedVelocityBadges();
-      if (settings.copilotFeedBtn !== false || settings.feedVelocityBadge !== false) scheduleTimelineScan();
+      if (settings.copilotFeedBtn === true || settings.feedVelocityBadge === true) scheduleTimelineScan();
     }
     if (handle && changes['acct:' + handle.toLowerCase()]) {
       acct = changes['acct:' + handle.toLowerCase()].newValue || S.emptyAccount(handle);
@@ -5902,21 +3987,16 @@
     renderSoon();
   });
 
-  /* 时间相关文字（"N 分钟前"）每分钟刷新；每 30 秒检查一次自动同步 */
+  /* 时间相关文字（"N 分钟前"）每分钟刷新；每 30 秒检查一次看板数据同步（热点仅手动刷新） */
   setInterval(renderSoon, 60000);
   setInterval(() => {
     checkAutoSync();
-    checkRadarAutoSync();
-    checkBenchmarkAutoSync();
     checkReplyGuardAutoScan();
   }, 30000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       checkAutoSync();
-      checkRadarAutoSync();
-      checkBenchmarkAutoSync();
       checkReplyGuardAutoScan();
-      scheduleTopFormulaCheck(800);
     }
   });
   window.addEventListener('keydown', (ev) => {
@@ -5934,7 +4014,6 @@
     }
     if (ev.key === 'Escape' && ui.replyGuard && ui.replyGuard.peekOpen) {
       ui.replyGuard.peekOpen = false;
-      ui.replyGuard.muteMenuOpen = false;
       renderCopilotPortal();
       return;
     }
@@ -5950,25 +4029,7 @@
       ui.settingsTab = 'general';
       ui.exportNote = '';
       renderSoon();
-    } else if (ev.key === 'Escape' && ui.celebrateModal) {
-      ui.celebrateModal = false;
-      if (handle && acct) {
-        acct.onboardCelebrated = true;
-        acct.onboardHomeHintPending = true;
-        S.update(handle, (a) => {
-          a.onboardCelebrated = true;
-          a.onboardHomeHintPending = true;
-        }).then((updated) => { acct = updated; });
-      }
-      syncMount();
-      renderSoon();
-    } else if (ev.key === 'Escape' && ui.onboardModal) {
-      ui.dismissOnboard = true;
-      ui.onboardModal = false;
-      syncMount();
-      renderSoon();
-    } else if (ev.key === 'Escape' && activeSpotlightStep) {
-      dismissSpotlight();
+
     }
   });
 
@@ -5979,13 +4040,11 @@
     if (isEmbedded) applyEmbedMetrics();
     else if (isFloatingHost()) applyPos();
     scheduleCopilotPos();
-    scheduleSpotlight();
   });
   window.addEventListener('scroll', () => {
     hideTip();
     hideVelocityPopover(true);
     scheduleCopilotPos();
-    scheduleSpotlight();
   }, true);
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -5998,9 +4057,9 @@
   });
 
   /* ---------- 信息流推文流速徽章与悬停仪表盘 ---------- */
-  const FEED_VEL_STYLE_ID = 'xguru-feed-vel-style';
+  const FEED_VEL_STYLE_ID = 'xdata-feed-vel-style';
   const FEED_VEL_CSS = `
-    .xguru-vel-badge {
+    .xdata-vel-badge {
       position: relative; z-index: 1;
       margin-left: auto; margin-right: 4px; flex: 0 0 auto; align-self: center;
       display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 2px 7px 2px 6px;
@@ -6011,130 +4070,130 @@
       cursor: pointer; box-sizing: border-box;
       transition: transform .15s ease, filter .15s ease;
     }
-    .xguru-vel-badge + [data-xguru-write-btn] { margin-left: 2px !important; }
-    .xguru-vel-badge.xguru-in-quoted { margin-left: auto; margin-right: 0; }
-    .xguru-vel-badge .xguru-vel-ic {
+    .xdata-vel-badge + [data-xdata-write-btn] { margin-left: 2px !important; }
+    .xdata-vel-badge.xdata-in-quoted { margin-left: auto; margin-right: 0; }
+    .xdata-vel-badge .xdata-vel-ic {
       display: block; flex: none; width: 16px; height: 14px; overflow: visible;
       transition: transform .18s cubic-bezier(.22,1,.36,1);
     }
-    .xguru-vel-badge:hover { transform: translateY(-1px); filter: brightness(1.06); }
-    .xguru-vel-badge:hover .xguru-vel-ic { transform: scale(1.12) rotate(-4deg); }
-    .xguru-vel-badge.t-sprout {
+    .xdata-vel-badge:hover { transform: translateY(-1px); filter: brightness(1.06); }
+    .xdata-vel-badge:hover .xdata-vel-ic { transform: scale(1.12) rotate(-4deg); }
+    .xdata-vel-badge.t-sprout {
       color: #0f6b32; background: rgba(22, 163, 74, 0.25);
     }
-    .xguru-vel-badge.t-surging {
+    .xdata-vel-badge.t-surging {
       color: #c2410c; background: rgba(234, 88, 12, 0.25);
     }
-    .xguru-vel-badge.t-viral {
+    .xdata-vel-badge.t-viral {
       color: #b91c1c; background: rgba(220, 38, 38, 0.25);
     }
-    .xguru-vel-badge.t-viral .xguru-vm-star,
-    .xguru-vel-badge.t-viral .xguru-vm-star2 {
+    .xdata-vel-badge.t-viral .xdata-vm-star,
+    .xdata-vel-badge.t-viral .xdata-vm-star2 {
       transform-box: fill-box; transform-origin: center;
-      animation: xguru-vel-twinkle 1.6s ease-in-out infinite;
+      animation: xdata-vel-twinkle 1.6s ease-in-out infinite;
     }
-    .xguru-vel-badge.t-surging .xguru-vm-bolt {
+    .xdata-vel-badge.t-surging .xdata-vm-bolt {
       transform-box: fill-box; transform-origin: center;
-      animation: xguru-vel-twinkle 1.8s ease-in-out infinite;
+      animation: xdata-vel-twinkle 1.8s ease-in-out infinite;
     }
-    .xguru-vel-badge.t-surging .xguru-vm-jet {
+    .xdata-vel-badge.t-surging .xdata-vm-jet {
       transform-box: fill-box; transform-origin: 85% 15%;
-      animation: xguru-vel-flicker 1.1s ease-in-out infinite;
+      animation: xdata-vel-flicker 1.1s ease-in-out infinite;
     }
-    .xguru-vel-badge.t-viral .xguru-vm-flame {
+    .xdata-vel-badge.t-viral .xdata-vm-flame {
       transform-box: fill-box; transform-origin: 50% 90%;
-      animation: xguru-vel-flicker 1.2s ease-in-out infinite;
+      animation: xdata-vel-flicker 1.2s ease-in-out infinite;
     }
-    @keyframes xguru-vel-twinkle {
+    @keyframes xdata-vel-twinkle {
       0%, 100% { transform: scale(.9) rotate(0deg); opacity: .78; }
       50% { transform: scale(1.16) rotate(10deg); opacity: 1; }
     }
-    @keyframes xguru-vel-flicker {
+    @keyframes xdata-vel-flicker {
       0%, 100% { transform: scaleY(1) rotate(-2deg); }
       50% { transform: scaleY(1.1) rotate(2deg); }
     }
     @media (prefers-reduced-motion: reduce) {
-      .xguru-vel-badge, .xguru-vel-badge * { animation: none !important; transition: none !important; }
+      .xdata-vel-badge, .xdata-vel-badge * { animation: none !important; transition: none !important; }
     }
   `;
 
   const VEL_POPOVER_CSS = `
     :host { all: initial; }
-    .xguru-vp-wrap {
+    .xdata-vp-wrap {
       --bg: #ffffff; --fg: #0f1419; --mute: #536471; --line: #eff3f4; --soft: #f7f9f9;
       --blue: #1d9bf0; --gold: #f5b301; --ok: #00ba7c;
       font: 12.5px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, sans-serif;
       color: var(--fg);
     }
-    .xguru-vp-wrap.dark { --bg: #16181c; --fg: #e7e9ea; --mute: #8b98a5; --line: #2f3336; --soft: #202327; }
-    .xguru-vp-card {
+    .xdata-vp-wrap.dark { --bg: #16181c; --fg: #e7e9ea; --mute: #8b98a5; --line: #2f3336; --soft: #202327; }
+    .xdata-vp-card {
       width: 274px; padding: 12px; border-radius: 14px; box-sizing: border-box;
       background: var(--bg); color: var(--fg);
       border: 1px solid var(--line);
       box-shadow: 0 12px 32px rgba(0,0,0,.20), 0 0 0 1px rgba(0,0,0,.04);
       animation: vp-in .14s cubic-bezier(.2,.8,.2,1);
     }
-    .xguru-vp-wrap.dark .xguru-vp-card { box-shadow: 0 14px 36px rgba(0,0,0,.55); }
+    .xdata-vp-wrap.dark .xdata-vp-card { box-shadow: 0 14px 36px rgba(0,0,0,.55); }
     @keyframes vp-in { from { opacity: 0; transform: translateY(-3px) scale(.98); } to { opacity: 1; transform: none; } }
-    .xguru-vp-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
-    .xguru-vp-mascot {
+    .xdata-vp-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
+    .xdata-vp-mascot {
       width: 38px; height: 34px; border-radius: 10px; flex: none;
       display: inline-flex; align-items: center; justify-content: center;
       background: var(--soft); border: 0;
     }
-    .xguru-vp-mascot .xguru-vel-ic { width: 30px; height: 27px; display: block; overflow: visible; }
-    .xguru-vp-card.t-sprout .xguru-vp-mascot { background: rgba(22, 163, 74, 0.25); }
-    .xguru-vp-card.t-surging .xguru-vp-mascot { background: rgba(234, 88, 12, 0.25); }
-    .xguru-vp-card.t-viral .xguru-vp-mascot { background: rgba(220, 38, 38, 0.25); }
-    .xguru-vp-main { flex: 1; min-width: 0; }
-    .xguru-vp-vel-row { display: flex; align-items: center; gap: 6px; }
-    .xguru-vp-vel { font-size: 18px; font-weight: 800; letter-spacing: -.3px; font-variant-numeric: tabular-nums; }
-    .xguru-vp-tier {
+    .xdata-vp-mascot .xdata-vel-ic { width: 30px; height: 27px; display: block; overflow: visible; }
+    .xdata-vp-card.t-sprout .xdata-vp-mascot { background: rgba(22, 163, 74, 0.25); }
+    .xdata-vp-card.t-surging .xdata-vp-mascot { background: rgba(234, 88, 12, 0.25); }
+    .xdata-vp-card.t-viral .xdata-vp-mascot { background: rgba(220, 38, 38, 0.25); }
+    .xdata-vp-main { flex: 1; min-width: 0; }
+    .xdata-vp-vel-row { display: flex; align-items: center; gap: 6px; }
+    .xdata-vp-vel { font-size: 18px; font-weight: 800; letter-spacing: -.3px; font-variant-numeric: tabular-nums; }
+    .xdata-vp-tier {
       font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; border: 0;
       background: var(--soft); color: var(--mute);
     }
-    .xguru-vp-card.t-sprout .xguru-vp-tier { background: rgba(22, 163, 74, 0.25); color: #0f6b32; }
-    .xguru-vp-card.t-surging .xguru-vp-tier { background: rgba(234, 88, 12, 0.25); color: #c2410c; }
-    .xguru-vp-card.t-viral .xguru-vp-tier { background: rgba(220, 38, 38, 0.25); color: #b91c1c; }
-    .xguru-vp-mood { font-size: 11.5px; color: var(--mute); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .xguru-vp-score-card {
+    .xdata-vp-card.t-sprout .xdata-vp-tier { background: rgba(22, 163, 74, 0.25); color: #0f6b32; }
+    .xdata-vp-card.t-surging .xdata-vp-tier { background: rgba(234, 88, 12, 0.25); color: #c2410c; }
+    .xdata-vp-card.t-viral .xdata-vp-tier { background: rgba(220, 38, 38, 0.25); color: #b91c1c; }
+    .xdata-vp-mood { font-size: 11.5px; color: var(--mute); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .xdata-vp-score-card {
       padding: 8px 9px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); margin-bottom: 9px;
     }
-    .xguru-vp-score-top { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; margin-bottom: 5px; }
-    .xguru-vp-score-top span { color: var(--mute); font-weight: 600; }
-    .xguru-vp-score-top b { font-weight: 800; font-variant-numeric: tabular-nums; color: var(--fg); }
-    .xguru-vp-bar { height: 5px; border-radius: 999px; background: rgba(15, 20, 25, .07); overflow: hidden; }
-    .xguru-vp-wrap.dark .xguru-vp-bar { background: rgba(255, 255, 255, .1); }
-    .xguru-vp-bar i { display: block; height: 100%; border-radius: 999px; background: var(--blue); }
-    .xguru-vp-card.t-sprout .xguru-vp-bar i { background: linear-gradient(90deg, #34d399, #00ba7c); }
-    .xguru-vp-card.t-surging .xguru-vp-bar i { background: linear-gradient(90deg, #fbbf24, #f97316); }
-    .xguru-vp-card.t-viral .xguru-vp-bar i { background: linear-gradient(90deg, #fb923c, #f4212e); }
-    .xguru-vp-attr { margin-top: 6px; font-size: 11px; font-weight: 600; color: var(--blue); }
-    .xguru-vp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 10px; }
-    .xguru-vp-cell {
+    .xdata-vp-score-top { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; margin-bottom: 5px; }
+    .xdata-vp-score-top span { color: var(--mute); font-weight: 600; }
+    .xdata-vp-score-top b { font-weight: 800; font-variant-numeric: tabular-nums; color: var(--fg); }
+    .xdata-vp-bar { height: 5px; border-radius: 999px; background: rgba(15, 20, 25, .07); overflow: hidden; }
+    .xdata-vp-wrap.dark .xdata-vp-bar { background: rgba(255, 255, 255, .1); }
+    .xdata-vp-bar i { display: block; height: 100%; border-radius: 999px; background: var(--blue); }
+    .xdata-vp-card.t-sprout .xdata-vp-bar i { background: linear-gradient(90deg, #34d399, #00ba7c); }
+    .xdata-vp-card.t-surging .xdata-vp-bar i { background: linear-gradient(90deg, #fbbf24, #f97316); }
+    .xdata-vp-card.t-viral .xdata-vp-bar i { background: linear-gradient(90deg, #fb923c, #f4212e); }
+    .xdata-vp-attr { margin-top: 6px; font-size: 11px; font-weight: 600; color: var(--blue); }
+    .xdata-vp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 10px; }
+    .xdata-vp-cell {
       padding: 5px 6px; border-radius: 8px; background: var(--soft); border: 1px solid var(--line);
       display: flex; flex-direction: column; gap: 1px; min-width: 0;
     }
-    .xguru-vp-k { font-size: 10px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .xguru-vp-v { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--fg); }
-    .xguru-vp-foot {
+    .xdata-vp-k { font-size: 10px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .xdata-vp-v { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--fg); }
+    .xdata-vp-foot {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding-top: 8px; border-top: 1px solid var(--line);
     }
-    .xguru-vp-time-wrap {
+    .xdata-vp-time-wrap {
       position: relative; min-width: 0; max-width: 100%; display: inline-flex; align-items: center;
     }
-    .xguru-vp-time {
+    .xdata-vp-time {
       font-size: 10.5px; color: var(--mute); min-width: 0; overflow: hidden; text-overflow: ellipsis;
       white-space: nowrap; font-variant-numeric: tabular-nums;
     }
-    .xguru-vp-time-wrap.is-rel { cursor: default; }
-    .xguru-vp-time-wrap.is-rel .xguru-vp-time {
+    .xdata-vp-time-wrap.is-rel { cursor: default; }
+    .xdata-vp-time-wrap.is-rel .xdata-vp-time {
       border-bottom: 1px dashed rgba(83, 100, 113, .45); transition: color .12s ease, border-color .12s ease;
     }
-    .xguru-vp-wrap.dark .xguru-vp-time-wrap.is-rel .xguru-vp-time { border-bottom-color: rgba(139, 152, 165, .45); }
-    .xguru-vp-time-wrap.is-rel:hover .xguru-vp-time { color: var(--fg); border-bottom-color: currentColor; }
-    .xguru-vp-time-wrap[data-tip]::after {
+    .xdata-vp-wrap.dark .xdata-vp-time-wrap.is-rel .xdata-vp-time { border-bottom-color: rgba(139, 152, 165, .45); }
+    .xdata-vp-time-wrap.is-rel:hover .xdata-vp-time { color: var(--fg); border-bottom-color: currentColor; }
+    .xdata-vp-time-wrap[data-tip]::after {
       content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 6px);
       padding: 4px 8px; border-radius: 7px; background: #0f1419; color: #fff;
       font-size: 10.5px; font-weight: 600; line-height: 1.3; white-space: nowrap;
@@ -6142,17 +4201,10 @@
       opacity: 0; transform: translateY(3px); pointer-events: none; z-index: 4;
       transition: opacity .12s ease, transform .12s ease;
     }
-    .xguru-vp-wrap.dark .xguru-vp-time-wrap[data-tip]::after {
+    .xdata-vp-wrap.dark .xdata-vp-time-wrap[data-tip]::after {
       background: #2f3336; color: #e7e9ea; box-shadow: 0 8px 20px rgba(0, 0, 0, .48);
     }
-    .xguru-vp-time-wrap[data-tip]:hover::after { opacity: 1; transform: translateY(0); }
-    .xguru-vp-btn {
-      flex: none; height: 26px; padding: 0 10px; border-radius: 999px; border: 0;
-      background: var(--blue); color: #fff; font: inherit; font-size: 11.5px; font-weight: 700;
-      cursor: pointer; white-space: nowrap; transition: background-color .15s ease, transform .1s ease;
-    }
-    .xguru-vp-btn:hover { background: #1a8cd8; }
-    .xguru-vp-btn:active { transform: scale(.96); }
+    .xdata-vp-time-wrap[data-tip]:hover::after { opacity: 1; transform: translateY(0); }
   `;
 
   function ensureFeedVelStyle() {
@@ -6177,51 +4229,20 @@
     if (velPopoverWrap) return velPopoverWrap;
     if (!document || !document.body) return null;
     velPopoverHost = document.createElement('div');
-    velPopoverHost.id = 'xguru-vel-popover';
+    velPopoverHost.id = 'xdata-vel-popover';
     velPopoverHost.style.cssText = 'all:initial;position:fixed;left:0;top:0;z-index:2147483350;display:none;pointer-events:auto;';
     velPopoverShadow = velPopoverHost.attachShadow({ mode: 'open' });
     const st = document.createElement('style');
     st.textContent = VEL_POPOVER_CSS;
     velPopoverShadow.appendChild(st);
     velPopoverWrap = document.createElement('div');
-    velPopoverWrap.className = 'xguru-vp-wrap';
+    velPopoverWrap.className = 'xdata-vp-wrap';
     velPopoverShadow.appendChild(velPopoverWrap);
     velPopoverHost.addEventListener('mouseenter', () => {
       clearTimeout(velHideTimer);
     });
     velPopoverHost.addEventListener('mouseleave', () => {
       scheduleHideVelocityPopover(140);
-    });
-    velPopoverShadow.addEventListener('click', (ev) => {
-      const btn = ev.target && ev.target.closest && ev.target.closest('[data-act="vel-breakdown"]');
-      if (!btn || !velActivePayload) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      const payload = velActivePayload;
-      hideVelocityPopover(true);
-      const containerSrc = (!payload.target || !payload.target.isQuoted) && C && typeof C.extractTweetFromContainer === 'function'
-        ? C.extractTweetFromContainer(payload.target, acct)
-        : null;
-      let domQuotedText = '';
-      if (payload.target && payload.target.isQuoted && payload.target.tweetContainer && payload.target.tweetContainer.querySelector) {
-        const qtNode = payload.target.tweetContainer.querySelector('[data-testid="tweetText"]');
-        domQuotedText = qtNode ? String(qtNode.textContent || '').trim() : '';
-      }
-      const mergedSrc = Object.assign(
-        { sourceType: 'timeline' },
-        containerSrc || {},
-        payload.tweet || {},
-        {
-          id: (payload.tweet && payload.tweet.id) || (containerSrc && containerSrc.id) || (payload.target && payload.target.linkInfo && payload.target.linkInfo.id) || '',
-          text: (payload.tweet && payload.tweet.text) || (containerSrc && containerSrc.text) || domQuotedText || '',
-          translatedText: (payload.tweet && payload.tweet.translatedText) || (containerSrc && containerSrc.translatedText) || '',
-          translatedLang: (payload.tweet && payload.tweet.translatedLang) || (containerSrc && containerSrc.translatedLang) || '',
-          authorHandle: (payload.tweet && payload.tweet.authorHandle) || (containerSrc && containerSrc.authorHandle) || (payload.target && payload.target.linkInfo && payload.target.linkInfo.authorHandle) || '',
-          authorName: (payload.tweet && payload.tweet.authorName) || (containerSrc && containerSrc.authorName) || '',
-          sourceType: 'timeline',
-        }
-      );
-      openBreakdownForSource(mergedSrc, payload.insight);
     });
     document.body.appendChild(velPopoverHost);
     return velPopoverWrap;
@@ -6260,7 +4281,7 @@
     const liveInsight = createdAt > 0
       ? Object.assign({}, payload.insight || {}, { ageMs: Math.max(0, Date.now() - createdAt) })
       : payload.insight;
-    wrap.className = 'xguru-vp-wrap' + (isDark() ? ' dark' : '');
+    wrap.className = 'xdata-vp-wrap' + (isDark() ? ' dark' : '');
     wrap.innerHTML = V.renderVelocityPopover(payload.tweet, liveInsight, lang, currentTz());
     velActiveBadge = badgeEl;
     velActivePayload = payload;
@@ -6287,7 +4308,7 @@
     document.addEventListener('pointerdown', (ev) => {
       if (!velPopoverHost || velPopoverHost.style.display === 'none') return;
       const t = ev.target;
-      if (t === velPopoverHost || (t && t.closest && t.closest('[data-xguru-vel-badge]'))) return;
+      if (t === velPopoverHost || (t && t.closest && t.closest('[data-xdata-vel-badge]'))) return;
       hideVelocityPopover(true);
     }, true);
   }
@@ -6327,9 +4348,9 @@
 
   function syncFeedVelocityBadges() {
     if (!document || !document.documentElement) return;
-    document.documentElement.dataset.xguruTheme = isDark() ? 'dark' : 'light';
-    if (settings && settings.feedVelocityBadge === false) {
-      document.querySelectorAll('[data-xguru-vel-badge]').forEach((el) => el.remove());
+    document.documentElement.dataset.xdataTheme = isDark() ? 'dark' : 'light';
+    if (!(settings && settings.feedVelocityBadge === true)) {
+      document.querySelectorAll('[data-xdata-vel-badge]').forEach((el) => el.remove());
       hideVelocityPopover(true);
     }
   }
@@ -6338,11 +4359,11 @@
     if (!target) return null;
     if (target.insertParent && target.insertParent.children) {
       for (const ch of target.insertParent.children) {
-        if (ch && ch.getAttribute && ch.getAttribute('data-xguru-vel-badge') === '1') return ch;
+        if (ch && ch.getAttribute && ch.getAttribute('data-xdata-vel-badge') === '1') return ch;
       }
     }
     if (target.headerRow && target.headerRow.querySelectorAll) {
-      for (const b of target.headerRow.querySelectorAll('[data-xguru-vel-badge]')) {
+      for (const b of target.headerRow.querySelectorAll('[data-xdata-vel-badge]')) {
         if (target.isQuoted) return b;
         if (!(C && typeof C.isInsideQuotedCard === 'function' && C.isInsideQuotedCard(b, target.tweetContainer))) {
           return b;
@@ -6354,14 +4375,14 @@
 
   function injectFeedVelocityBadges(targets) {
     if (!document || !document.body || !R || typeof R.buildVelocityInsight !== 'function') return;
-    if (settings && settings.feedVelocityBadge === false) {
-      document.querySelectorAll('[data-xguru-vel-badge]').forEach((el) => el.remove());
+    if (!(settings && settings.feedVelocityBadge === true)) {
+      document.querySelectorAll('[data-xdata-vel-badge]').forEach((el) => el.remove());
       hideVelocityPopover(true);
       return;
     }
     if (/^\/(i\/account_analytics|i\/jf\/|settings\/|messages)/.test(location.pathname)) return;
     ensureFeedVelStyle();
-    document.documentElement.dataset.xguruTheme = isDark() ? 'dark' : 'light';
+    document.documentElement.dataset.xdataTheme = isDark() ? 'dark' : 'light';
     const lang = settings ? V.resolveLang(settings.lang) : 'zh';
     const now = Date.now();
     for (const target of targets || []) {
@@ -6378,10 +4399,10 @@
       if (!badge) {
         badge = document.createElement('button');
         badge.type = 'button';
-        badge.setAttribute('data-xguru-vel-badge', '1');
+        badge.setAttribute('data-xdata-vel-badge', '1');
         badge.addEventListener('mouseenter', (ev) => {
           if (target.isQuoted) ev.stopPropagation();
-          showVelocityPopover(badge);
+          if (popupOn('popupVelocityHover')) showVelocityPopover(badge);
         });
         badge.addEventListener('mouseleave', () => scheduleHideVelocityPopover(180));
         badge.addEventListener('click', (ev) => {
@@ -6393,15 +4414,15 @@
             showVelocityPopover(badge);
           }
         });
-        const writeBtn = target.insertParent.querySelector('[data-xguru-write-btn]');
+        const writeBtn = target.insertParent.querySelector('[data-xdata-write-btn]');
         target.insertParent.insertBefore(badge, writeBtn || target.insertBefore || null);
       }
-      badge.className = `xguru-vel-badge t-${insight.tier}`
-        + (target.insertMode === 'prependRight' ? ' xguru-in-right' : '')
-        + (target.isQuoted ? ' xguru-in-quoted' : '');
+      badge.className = `xdata-vel-badge t-${insight.tier}`
+        + (target.insertMode === 'prependRight' ? ' xdata-in-right' : '')
+        + (target.isQuoted ? ' xdata-in-quoted' : '');
       badge.setAttribute('aria-label', `${insight.velocityLabel} · ${insight.score}/100`);
-      if (badge.dataset.xguruVelKey !== velKey) {
-        badge.dataset.xguruVelKey = velKey;
+      if (badge.dataset.xdataVelKey !== velKey) {
+        badge.dataset.xdataVelKey = velKey;
         badge.innerHTML = V.renderVelocityBadgeInner(insight);
       }
       badgeMetaMap.set(badge, { tweet: metrics, insight, target });
@@ -6412,9 +4433,9 @@
   }
 
   /* ---------- 信息流推文旁「帮我写稿 / 帮我评价」小精灵入口 ---------- */
-  const FEED_BTN_STYLE_ID = 'xguru-feed-btn-style';
+  const FEED_BTN_STYLE_ID = 'xdata-feed-btn-style';
   const FEED_BTN_CSS = `
-    .xguru-feed-write-btn {
+    .xdata-feed-write-btn {
       position: relative; z-index: 1;
       margin-left: auto; margin-right: 6px; flex: 0 0 auto; align-self: center;
       display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 5px;
@@ -6425,15 +4446,15 @@
       cursor: pointer; box-sizing: border-box;
       transition: background-color .15s ease, color .15s ease, transform .1s ease;
     }
-    .xguru-feed-write-btn.xguru-in-right { margin-left: auto; margin-right: 6px; }
-    .xguru-feed-write-btn.xguru-inline-reply { margin-left: auto; margin-right: 8px; height: 32px; padding: 0 8px; font-size: 13px; }
-    .xguru-feed-write-btn:hover { background: rgba(29,155,240,.10); color: #1d9bf0; }
-    .xguru-feed-write-btn:active { transform: scale(.96); }
-    .xguru-feed-mascot { display: block; flex: none; width: 22px; height: 20px; }
-    html[data-xguru-theme="dark"] .xguru-feed-write-btn {
+    .xdata-feed-write-btn.xdata-in-right { margin-left: auto; margin-right: 6px; }
+    .xdata-feed-write-btn.xdata-inline-reply { margin-left: auto; margin-right: 8px; height: 32px; padding: 0 8px; font-size: 13px; }
+    .xdata-feed-write-btn:hover { background: rgba(29,155,240,.10); color: #1d9bf0; }
+    .xdata-feed-write-btn:active { transform: scale(.96); }
+    .xdata-feed-mascot { display: block; flex: none; width: 22px; height: 20px; }
+    html[data-xdata-theme="dark"] .xdata-feed-write-btn {
       background: transparent; border: 0; color: #8b98a5;
     }
-    html[data-xguru-theme="dark"] .xguru-feed-write-btn:hover {
+    html[data-xdata-theme="dark"] .xdata-feed-write-btn:hover {
       background: rgba(29,155,240,.14); color: #5bc0ff;
     }
   `;
@@ -6443,12 +4464,12 @@
       ? {
           mode: 'reply',
           lbl: V.L('帮我评价', 'Reply'),
-          aria: V.L('用蓝V小精灵帮我评价', 'Reply with XGuru Copilot'),
+          aria: V.L('用蓝V小精灵帮我评价', 'Reply with xdata Copilot'),
         }
       : {
           mode: 'post',
           lbl: V.L('帮我写稿', 'Draft'),
-          aria: V.L('用蓝V小精灵帮我写稿', 'Draft with XGuru Copilot'),
+          aria: V.L('用蓝V小精灵帮我写稿', 'Draft with xdata Copilot'),
         };
   }
 
@@ -6464,7 +4485,7 @@
 
   function applyFeedBtnCopy(btn, isReply) {
     const copy = feedBtnCopy(isReply);
-    if (btn.dataset.xguruMode !== copy.mode) btn.dataset.xguruMode = copy.mode;
+    if (btn.dataset.xdataMode !== copy.mode) btn.dataset.xdataMode = copy.mode;
     const span = btn.querySelector('span');
     if (span && span.textContent !== copy.lbl) span.textContent = copy.lbl;
     if (btn.getAttribute('aria-label') !== copy.aria) btn.setAttribute('aria-label', copy.aria);
@@ -6472,32 +4493,32 @@
 
   function syncFeedWriteButtons() {
     if (!document || !document.documentElement) return;
-    document.documentElement.dataset.xguruTheme = isDark() ? 'dark' : 'light';
-    if (settings && settings.copilotFeedBtn === false) {
-      document.querySelectorAll('[data-xguru-write-btn]').forEach((btn) => btn.remove());
+    document.documentElement.dataset.xdataTheme = isDark() ? 'dark' : 'light';
+    if (!(settings && settings.copilotFeedBtn === true)) {
+      document.querySelectorAll('[data-xdata-write-btn]').forEach((btn) => btn.remove());
       return;
     }
     if (settings) V.setLang(V.resolveLang(settings.lang));
-    document.querySelectorAll('[data-xguru-write-btn]').forEach((btn) => {
-      applyFeedBtnCopy(btn, btn.dataset.xguruMode === 'reply');
+    document.querySelectorAll('[data-xdata-write-btn]').forEach((btn) => {
+      applyFeedBtnCopy(btn, btn.dataset.xdataMode === 'reply');
     });
   }
 
   function injectTweetWriteButtons(preTargets, preGetStyle) {
     if (!document || !document.body || !C || typeof C.findFeedTweetTargets !== 'function') return;
-    if (settings && settings.copilotFeedBtn === false) {
-      document.querySelectorAll('[data-xguru-write-btn]').forEach((btn) => btn.remove());
+    if (!(settings && settings.copilotFeedBtn === true)) {
+      document.querySelectorAll('[data-xdata-write-btn]').forEach((btn) => btn.remove());
       return;
     }
     if (/^\/(i\/account_analytics|i\/jf\/|settings\/|messages)/.test(location.pathname)) return;
     ensureFeedBtnStyle();
-    document.documentElement.dataset.xguruTheme = isDark() ? 'dark' : 'light';
+    document.documentElement.dataset.xdataTheme = isDark() ? 'dark' : 'light';
     if (settings) V.setLang(V.resolveLang(settings.lang));
     const getStyle = preGetStyle || (typeof window.getComputedStyle === 'function' ? window.getComputedStyle : null);
     const targets = preTargets || C.findFeedTweetTargets(document, getStyle, { pathname: location.pathname });
     for (const target of targets) {
-      const existingBtn = (target.headerRow && target.headerRow.querySelector('[data-xguru-write-btn]'))
-        || (target.tweetContainer && target.tweetContainer.querySelector('[data-xguru-write-btn]'));
+      const existingBtn = (target.headerRow && target.headerRow.querySelector('[data-xdata-write-btn]'))
+        || (target.tweetContainer && target.tweetContainer.querySelector('[data-xdata-write-btn]'));
       if (existingBtn) {
         applyFeedBtnCopy(existingBtn, Boolean(target.isReply));
         continue;
@@ -6505,9 +4526,9 @@
       const copy = feedBtnCopy(Boolean(target.isReply));
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'xguru-feed-write-btn' + (target.insertMode === 'prependRight' ? ' xguru-in-right' : '');
-      btn.setAttribute('data-xguru-write-btn', '1');
-      btn.dataset.xguruMode = copy.mode;
+      btn.className = 'xdata-feed-write-btn' + (target.insertMode === 'prependRight' ? ' xdata-in-right' : '');
+      btn.setAttribute('data-xdata-write-btn', '1');
+      btn.dataset.xdataMode = copy.mode;
       btn.setAttribute('aria-label', copy.aria);
       btn.innerHTML = `${V.MASCOT_MINI_SVG || ''}<span>${V.esc(copy.lbl)}</span>`;
       btn.addEventListener('click', (ev) => {
@@ -6515,7 +4536,7 @@
         ev.stopPropagation();
         const src = C.extractTweetFromContainer(target, acct);
         if (!src) return;
-        const isReply = btn.dataset.xguruMode === 'reply';
+        const isReply = btn.dataset.xdataMode === 'reply';
         if (isReply) {
           src.isReply = true;
           if (typeof C.extractThreadContextFromTargets === 'function') {
@@ -6539,7 +4560,7 @@
     if (!document || !document.body || !C || typeof C.findInlineReplyComposerTargets !== 'function') return;
     const inlineTargets = C.findInlineReplyComposerTargets(document, getStyle, { pathname: location.pathname });
     for (const it of inlineTargets) {
-      const existing = it.composerContainer.querySelector('[data-xguru-inline-reply-btn]');
+      const existing = it.composerContainer.querySelector('[data-xdata-inline-reply-btn]');
       if (existing) {
         applyFeedBtnCopy(existing, true);
         if (existing.parentElement !== it.insertParent || existing.nextSibling !== it.insertBefore) {
@@ -6550,10 +4571,10 @@
       const copy = feedBtnCopy(true);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'xguru-feed-write-btn xguru-inline-reply';
-      btn.setAttribute('data-xguru-write-btn', '1');
-      btn.setAttribute('data-xguru-inline-reply-btn', '1');
-      btn.dataset.xguruMode = copy.mode;
+      btn.className = 'xdata-feed-write-btn xdata-inline-reply';
+      btn.setAttribute('data-xdata-write-btn', '1');
+      btn.setAttribute('data-xdata-inline-reply-btn', '1');
+      btn.dataset.xdataMode = copy.mode;
       btn.setAttribute('aria-label', copy.aria);
       btn.innerHTML = `${V.MASCOT_MINI_SVG || ''}<span>${V.esc(copy.lbl)}</span>`;
       btn.addEventListener('click', (ev) => {
@@ -6591,11 +4612,11 @@
   let timelineObserver = null;
   function injectFeedDecorations() {
     if (!document || !document.body || !C || typeof C.findFeedTweetTargets !== 'function') return;
-    const needWrite = !(settings && settings.copilotFeedBtn === false);
-    const needVel = !(settings && settings.feedVelocityBadge === false);
-    if (!needWrite) document.querySelectorAll('[data-xguru-write-btn]').forEach((btn) => btn.remove());
+    const needWrite = Boolean(settings && settings.copilotFeedBtn === true);
+    const needVel = Boolean(settings && settings.feedVelocityBadge === true);
+    if (!needWrite) document.querySelectorAll('[data-xdata-write-btn]').forEach((btn) => btn.remove());
     if (!needVel) {
-      document.querySelectorAll('[data-xguru-vel-badge]').forEach((el) => el.remove());
+      document.querySelectorAll('[data-xdata-vel-badge]').forEach((el) => el.remove());
       hideVelocityPopover(true);
     }
     if (!needWrite && !needVel) return;
@@ -6628,6 +4649,7 @@
 
   (async () => {
     logEvent('info', 'boot', { path: location.pathname });
+    chrome.storage.local.remove('xguruProToken').catch(() => {}); // 清理旧版 Pro 凭证
     const [s, cachedHandle] = await Promise.all([S.loadSettings(), S.loadLastHandle()]);
     settings = s;
     ui.collapsed = !!settings.collapsed;

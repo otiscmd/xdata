@@ -5,19 +5,19 @@
  */
 (() => {
   'use strict';
-  if (window.__xguruGrokClient) return;
-  window.__xguruGrokClient = true;
+  if (window.__xdataGrokClient) return;
+  window.__xdataGrokClient = true;
 
   const ENDPOINT = 'https://grok.x.com/2/grok/add_response.json';
   const ENDPOINT_PATH = '/2/grok/add_response.json';
   const CREDITS_CONFIG_URL = 'https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig';
   const DEFAULT_JWT_QUERY_ID = 'DIW0leeI6-dvMzdOMJki4w';
   const DEFAULT_BEARER = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
-  const GROK_REQ = 'xguru:grok-req';
-  const GROK_PROGRESS = 'xguru:grok-progress';
-  const GROK_DONE = 'xguru:grok-done';
-  const GROK_QUOTA_REQ = 'xguru:grok-quota-req';
-  const GROK_QUOTA_DONE = 'xguru:grok-quota-done';
+  const GROK_REQ = 'xdata:grok-req';
+  const GROK_PROGRESS = 'xdata:grok-progress';
+  const GROK_DONE = 'xdata:grok-done';
+  const GROK_QUOTA_REQ = 'xdata:grok-quota-req';
+  const GROK_QUOTA_DONE = 'xdata:grok-quota-done';
   let cachedJwt = null;
 
   function readCookie(name) {
@@ -79,15 +79,15 @@
 
     let txId = null;
     if (useCaptured) {
-      txId = window.__xguruCapturedGrokTxId || null;
+      txId = window.__xdataCapturedGrokTxId || null;
       if (!txId) throw new Error('no_captured_txid');
-    } else if (window.__xguruXct && typeof window.__xguruXct.generateTxId === 'function') {
-      txId = await window.__xguruXct.generateTxId('POST', ENDPOINT_PATH);
+    } else if (window.__xdataXct && typeof window.__xdataXct.generateTxId === 'function') {
+      txId = await window.__xdataXct.generateTxId('POST', ENDPOINT_PATH);
     } else {
       throw new Error('Grok 签名模块未就绪，请刷新 X 页面后重试。');
     }
 
-    const auth = (typeof window.__xguruGetAuth === 'function' && window.__xguruGetAuth()) || DEFAULT_BEARER;
+    const auth = (typeof window.__xdataGetAuth === 'function' && window.__xdataGetAuth()) || DEFAULT_BEARER;
     return {
       authorization: auth,
       'content-type': 'text/plain;charset=UTF-8',
@@ -103,7 +103,7 @@
 
   async function sendGrok(body, useCaptured) {
     const headers = await buildHeaders(useCaptured);
-    const rawFetch = window.__xguruOrigFetch || window.fetch;
+    const rawFetch = window.__xdataOrigFetch || window.fetch;
     return rawFetch.call(window, ENDPOINT, {
       method: 'POST',
       headers,
@@ -151,13 +151,13 @@
     let lastErr = null;
     let usedCaptured = false;
 
-    if (window.__xguruCapturedGrokTxId) {
+    if (window.__xdataCapturedGrokTxId) {
       try {
         res = await sendGrok(body, true);
         usedCaptured = true;
         if (res.status === 404) {
           try { if (res.body && res.body.cancel) res.body.cancel(); } catch (e) {}
-          window.__xguruCapturedGrokTxId = null;
+          window.__xdataCapturedGrokTxId = null;
           res = null;
           usedCaptured = false;
         }
@@ -172,7 +172,7 @@
         res = await sendGrok(body, false);
         if (res.status === 404) {
           try { if (res.body && res.body.cancel) res.body.cancel(); } catch (e) {}
-          if (window.__xguruXct && window.__xguruXct.reset) window.__xguruXct.reset();
+          if (window.__xdataXct && window.__xdataXct.reset) window.__xdataXct.reset();
           res = await sendGrok(body, false);
         }
       } catch (e) {
@@ -181,7 +181,7 @@
       }
     }
 
-    if ((!res || res.status === 404) && !usedCaptured && window.__xguruCapturedGrokTxId) {
+    if ((!res || res.status === 404) && !usedCaptured && window.__xdataCapturedGrokTxId) {
       try {
         if (res && res.body && res.body.cancel) res.body.cancel();
         res = await sendGrok(body, true);
@@ -239,10 +239,10 @@
     }
     const ct0 = readCookie('ct0');
     if (!ct0) throw new Error('未检测到 X 登录会话');
-    const foundOp = typeof window.__xguruFindGqlOp === 'function' ? window.__xguruFindGqlOp('grokAccountJwtQuery') : null;
-    const queryId = window.__xguruGrokJwtQueryId || (foundOp && foundOp.queryId) || DEFAULT_JWT_QUERY_ID;
-    const auth = (typeof window.__xguruGetAuth === 'function' && window.__xguruGetAuth()) || DEFAULT_BEARER;
-    const rawFetch = window.__xguruOrigFetch || window.fetch;
+    const foundOp = typeof window.__xdataFindGqlOp === 'function' ? window.__xdataFindGqlOp('grokAccountJwtQuery') : null;
+    const queryId = window.__xdataGrokJwtQueryId || (foundOp && foundOp.queryId) || DEFAULT_JWT_QUERY_ID;
+    const auth = (typeof window.__xdataGetAuth === 'function' && window.__xdataGetAuth()) || DEFAULT_BEARER;
+    const rawFetch = window.__xdataOrigFetch || window.fetch;
     const url = `${location.origin}/i/api/graphql/${encodeURIComponent(queryId)}/grokAccountJwtQuery?variables=%7B%7D`;
     const resp = await rawFetch.call(window, url, {
       method: 'GET',
@@ -267,7 +267,7 @@
 
   async function fetchGrokQuota() {
     let jwt = await fetchGrokJwt();
-    const rawFetch = window.__xguruOrigFetch || window.fetch;
+    const rawFetch = window.__xdataOrigFetch || window.fetch;
     const body = new Uint8Array([0x00, 0x00, 0x00, 0x00, 0x02, 0x08, 0x01]);
     const sendReq = (tok) => rawFetch.call(window, CREDITS_CONFIG_URL, {
       method: 'POST',

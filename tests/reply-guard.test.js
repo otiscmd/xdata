@@ -12,18 +12,16 @@ const V = require('../src/content/view.js');
 
 const ROOT = path.join(__dirname, '..');
 
-test('ai-brain.js 统一封装三端 AI 大脑路由并支持扩展新引擎及错误归一化', async () => {
+test('ai-brain.js 统一封装两端 AI 大脑路由并支持扩展新引擎及错误归一化', async () => {
   const providers = AB.listProviders();
   assert.ok(providers.some((p) => p.id === 'x-grok'));
-  assert.ok(providers.some((p) => p.id === 'xguru-pro'));
+  assert.ok(!providers.some((p) => p.id === 'xdata-pro'));
   assert.ok(providers.some((p) => p.id === 'openai-compatible'));
 
-  assert.equal(AB.resolveProviderId({ aiProvider: 'xguru-pro' }), 'xguru-pro');
+  assert.equal(AB.resolveProviderId({ aiProvider: 'xdata-pro' }), 'x-grok');
   assert.equal(AB.resolveProviderId({ aiProvider: 'openai-compatible' }), 'openai-compatible');
   assert.equal(AB.resolveProviderId({ aiProvider: 'unknown-xyz' }), 'x-grok');
   assert.equal(AB.isProviderReady({ aiProvider: 'x-grok' }), true);
-  assert.equal(AB.isProviderReady({ aiProvider: 'xguru-pro', proActive: false }), false);
-  assert.equal(AB.isProviderReady({ aiProvider: 'xguru-pro', proActive: true }), true);
   assert.equal(AB.isProviderReady({ aiProvider: 'openai-compatible', aiBaseUrl: '' }), false);
   assert.equal(AB.isProviderReady({ aiProvider: 'openai-compatible', aiBaseUrl: 'https://api.deepseek.com/v1' }), true);
 
@@ -31,15 +29,10 @@ test('ai-brain.js 统一封装三端 AI 大脑路由并支持扩展新引擎及�
   const calls = [];
   const brain = AB.createBrain({
     getSettings: () => currentSettings,
-    loadProToken: async () => (currentSettings._token !== undefined ? currentSettings._token : 'xgp_123'),
     loadAiKey: async () => 'sk-test',
     sendRuntimeMessage: async (msg) => {
       calls.push(msg);
-      if (msg.type === 'xguru:pro-generate') {
-        if (currentSettings._proErr) return { ok: false, error: currentSettings._proErr };
-        return { ok: true, text: 'pro-ok' };
-      }
-      if (msg.type === 'xguru:byok-generate') {
+      if (msg.type === 'xdata:byok-generate') {
         return { ok: true, text: `byok:${msg.payload.baseUrl}` };
       }
       return { ok: false };
@@ -55,12 +48,6 @@ test('ai-brain.js 统一封装三端 AI 大脑路由并支持扩展新引擎及�
   assert.equal(r1.ok, true);
   assert.equal(r1.provider, 'x-grok');
   assert.equal(r1.text, 'grok-ok');
-
-  currentSettings = { aiProvider: 'xguru-pro', _proErr: 'daily_quota_exceeded' };
-  const r2 = await brain.generate('hi pro');
-  assert.equal(r2.ok, false);
-  assert.equal(r2.code, 'daily_quota_exceeded');
-  assert.ok(r2.error.includes('额度已用完'));
 
   currentSettings = { aiProvider: 'openai-compatible', aiBaseUrl: 'https://api.deepseek.com/v1', aiModel: 'deepseek-chat' };
   const r3 = await brain.generate('hi byok');
@@ -92,7 +79,7 @@ test('reply-guard.js 黑名单前置零消耗过滤、时间窗筛选、线程�
   assert.equal(RG.isBlacklisted(acct, 'AdShill'), false);
 
   acct.posts = [
-    { id: 'myroot1', kind: 'post', createdAt: now - 2 * HOUR, text: 'XGuru 0.1.11 刚刚发布！' },
+    { id: 'myroot1', kind: 'post', createdAt: now - 2 * HOUR, text: 'xdata 0.1.11 刚刚发布！' },
     { id: 'myrep1', kind: 'reply', inReplyToStatusId: 'c_already_replied', createdAt: now - HOUR, text: '感谢支持！' },
   ];
 
@@ -134,12 +121,12 @@ test('reply-guard.js 黑名单前置零消耗过滤、时间窗筛选、线程�
   assert.ok(!ids.includes('c_skipped'), '已跳过评论不应重复弹出');
   assert.ok(!ids.includes('c_old'), '超出时间窗的旧评论不应进入');
   assert.ok(ids.includes('c_real_1') && ids.includes('c_promo_2'));
-  assert.equal(col.candidates.find((c) => c.id === 'c_real_1').parentText, 'XGuru 0.1.11 刚刚发布！');
+  assert.equal(col.candidates.find((c) => c.id === 'c_real_1').parentText, 'xdata 0.1.11 刚刚发布！');
 
   // 2. Prompt 绝不含黑名单用户且包含原帖与待回复评论；接入对标分身风格卡与样本
   const prompt = RG.buildBatchReplyPrompt({ candidates: col.candidates, persona: '口语短句', myHandle: 'Mileson07', lang: 'zh' });
   assert.ok(!prompt.includes('botspammer'));
-  assert.ok(prompt.includes('DoonG2109') && prompt.includes('XGuru 0.1.11 刚刚发布！'));
+  assert.ok(prompt.includes('DoonG2109') && prompt.includes('xdata 0.1.11 刚刚发布！'));
 
   const voicePromptZh = RG.buildBatchReplyPrompt({
     candidates: col.candidates,
@@ -176,7 +163,7 @@ test('reply-guard.js 黑名单前置零消耗过滤、时间窗筛选、线程�
   assert.equal(RG.hasOwnReplyInGraph(mockGraph, 'target99', 'Mileson07'), true);
   assert.equal(RG.hasOwnReplyInGraph(mockGraph, 'target99', 'SomeoneElse'), false);
 
-  // 5. 自动弹出门禁与降频/免打扰
+  // 5. 自动弹出门禁：只认开/关，加固定冷却
   assert.equal(RG.shouldAutoPeekReplies({ acct, candidates: parsed, settings: { replyGuardAutoPeek: true }, now }), true);
   RG.markPeekShown(acct, now);
   assert.equal(RG.shouldAutoPeekReplies({ acct, candidates: parsed, settings: { replyGuardAutoPeek: true }, now: now + 10 * 60000 }), false);
@@ -184,11 +171,11 @@ test('reply-guard.js 黑名单前置零消耗过滤、时间窗筛选、线程�
 });
 
 test('store.js 与 view.js 正确持久化设置、渲染设置页「全局 AI 大脑 + 评论区巡检 + 黑名单」及批量审查弹窗与提示气泡（中英文）', async () => {
-  assert.equal(S.DEFAULT_SETTINGS.replyGuardAutoPeek, true);
+  assert.equal(S.DEFAULT_SETTINGS.replyGuardAutoPeek, false);
   assert.equal(S.DEFAULT_SETTINGS.replyGuardWindowHours, 24);
   assert.equal(S.DEFAULT_SETTINGS.replyGuardBatchLimit, 5);
-  assert.equal(S.DEFAULT_SETTINGS.replyGuardPeekFreq, 'normal');
-  assert.equal(S.DEFAULT_SETTINGS.replyGuardVoiceHandle, '');
+  assert.ok(!('replyGuardPeekFreq' in S.DEFAULT_SETTINGS));
+  assert.ok(!('replyGuardVoiceHandle' in S.DEFAULT_SETTINGS));
 
   let mem = {};
   const prevChrome = global.chrome;
@@ -197,19 +184,14 @@ test('store.js 与 view.js 正确持久化设置、渲染设置页「全局 AI �
     const saved = await S.saveSettings({
       replyGuardWindowHours: 48,
       replyGuardBatchLimit: 10,
-      replyGuardPeekFreq: 'low',
-      replyGuardVoiceHandle: '@MarcLou',
     });
     assert.equal(saved.replyGuardWindowHours, 48);
     assert.equal(saved.replyGuardBatchLimit, 10);
-    assert.equal(saved.replyGuardPeekFreq, 'low');
-    assert.equal(saved.replyGuardVoiceHandle, 'MarcLou');
+    assert.ok(!('replyGuardPeekFreq' in saved));
 
-    const bad = await S.saveSettings({ replyGuardWindowHours: 999, replyGuardBatchLimit: 99, replyGuardPeekFreq: 'bad' });
+    const bad = await S.saveSettings({ replyGuardWindowHours: 999, replyGuardBatchLimit: 99 });
     assert.equal(bad.replyGuardWindowHours, 24);
     assert.equal(bad.replyGuardBatchLimit, 5);
-    assert.equal(bad.replyGuardPeekFreq, 'normal');
-    assert.equal(bad.replyGuardVoiceHandle, 'MarcLou');
   } finally {
     global.chrome = prevChrome;
   }
@@ -217,60 +199,45 @@ test('store.js 与 view.js 正确持久化设置、渲染设置页「全局 AI �
   const now = Date.UTC(2026, 11, 12, 2, 0, 0);
   const acct = S.emptyAccount('Mileson07');
   RG.addToBlacklist(acct, { handle: 'AiBot99', reason: 'bot' }, now);
-  const B = require('../src/core/benchmarks.js');
-  B.addBenchmark(acct, { handle: 'marclou', name: 'Marc Lou', track: 'custom' }, now - 3600000);
-  B.mergeBenchmarkTweets(acct, 'marclou', [
-    { id: 'b1', authorHandle: 'marclou', text: 'Ship fast.', views: 5000, likes: 120, createdAt: now - 7200000 },
-    { id: 'b2', authorHandle: 'marclou', text: 'Keep it simple.', views: 4000, likes: 90, createdAt: now - 10800000 },
-  ], now - 3600000);
-  B.saveBenchmarkStyleCard(acct, 'marclou', 'Punchy concise builder tone', { now: now - 1800000, sampleCount: 2 });
-
-  // 验证可复用分身组件 V.renderVoicePicker 在巡检设置弹窗与小精灵气泡间复用
-  assert.equal(typeof V.renderVoicePicker, 'function');
   V.setLang('zh');
-  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', replyGuardVoiceHandle: 'marclou' }), now);
+  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now);
   const setModalVoiceZh = V.renderReplyGuardSettingsModal(mZh, { replyGuard: { settingsModalOpen: true } });
-  assert.ok(setModalVoiceZh.includes('回复风格分身') && setModalVoiceZh.includes('data-voice-picker="rg"'));
-  assert.ok(setModalVoiceZh.includes('我的风格') && setModalVoiceZh.includes('data-act="rg-voice"') && setModalVoiceZh.includes('Marc Lou'));
-  assert.ok(setModalVoiceZh.includes('风格卡已启用') && setModalVoiceZh.includes('data-act="rg-quick-voice-toggle"'));
-  const copilotPartsZh = V.renderCopilotParts(mZh, { copilot: { open: true, mode: 'post', voiceHandle: 'marclou', source: { id: 's1', text: 'hi' } } });
-  assert.ok(copilotPartsZh.headHtml.includes('data-voice-picker="copilot"') && copilotPartsZh.headHtml.includes('data-act="copilot-voice"'));
+  assert.ok(!setModalVoiceZh.includes('回复风格分身') && !setModalVoiceZh.includes('data-voice-picker'));
 
-  // 设置页精简布局（评论区自动巡检上移到顶部开关组 + 更多设置文字入口）与独立设置弹窗（中英文）
+  // 设置页精简布局（评论区自动巡检位于「弹窗控制」标签，默认关闭 + 更多设置文字入口）与独立设置弹窗（中英文）
   V.setLang('zh');
   const setZh = V.render(mZh, { showSettings: true, settingsTab: 'spirit' });
   const idxAutoPeek = setZh.indexOf('data-set-bool="replyGuardAutoPeek"');
-  const idxAiBrain = setZh.indexOf('AI 模型 · 全局大脑');
-  assert.ok(idxAutoPeek > 0 && idxAiBrain > idxAutoPeek, '评论区自动巡检应位于 AI 模型上方开关组内');
-  assert.ok(setZh.includes('data-set-bool="replyGuardAutoPeek" checked'));
+  assert.ok(idxAutoPeek > setZh.indexOf('data-set-pane="popups"'), '评论区自动巡检应位于弹窗控制标签内');
+  assert.ok(!setZh.includes('data-set-bool="replyGuardAutoPeek" checked'));
   assert.ok(setZh.includes('data-act="rg-settings-open"') && setZh.includes('更多设置'));
   assert.ok(!setZh.includes('免回复黑名单'), '侧边设置面板不再平铺黑名单与详细项');
 
   const setModalZh = V.renderReplyGuardSettingsModal(mZh, { replyGuard: { settingsModalOpen: true } });
   assert.ok(setModalZh.includes('评论区巡检设置') && setModalZh.includes('未回复时间范围'));
   assert.ok(setModalZh.includes('data-k="replyGuardWindowHours"') && setModalZh.includes('data-k="replyGuardBatchLimit"'));
-  assert.ok(setModalZh.includes('data-k="replyGuardPeekFreq"') && setModalZh.includes('data-act="rg-settings-scan"'));
+  assert.ok(!setModalZh.includes('data-k="replyGuardPeekFreq"') && setModalZh.includes('data-act="rg-settings-scan"'));
   assert.ok(setModalZh.includes('@AiBot99') && setModalZh.includes('AI 机器人'));
 
   const mainZh = V.render(mZh, { collapsed: false });
   assert.ok(mainZh.includes('data-act="reply-guard-open"'));
 
   V.setLang('en');
-  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', replyGuardVoiceHandle: 'marclou' }), now);
+  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now);
   const setEn = V.render(mEn, { showSettings: true, settingsTab: 'spirit' });
   assert.ok(setEn.includes('Auto-scan comments') && setEn.includes('More settings') && setEn.includes('Global AI Brain'));
   assert.ok(!/[\u4e00-\u9fa5]/.test(setEn.replace(/简体中文/g, '')));
 
   const setModalEn = V.renderReplyGuardSettingsModal(mEn, { replyGuard: { settingsModalOpen: true } });
-  assert.ok(setModalEn.includes('Reply Patrol Settings') && setModalEn.includes('Reply Voice Persona') && setModalEn.includes('Style Card On') && setModalEn.includes('Reply Blocklist'));
+  assert.ok(setModalEn.includes('Reply Patrol Settings') && !setModalEn.includes('Reply Voice Persona') && setModalEn.includes('Reply Blocklist'));
   assert.ok(!/[\u4e00-\u9fa5]/.test(setModalEn), 'English Reply Guard settings modal must not contain Chinese copy');
 
   // 批量审查弹窗与自动弹出提示气泡（中英文）
   const mockItems = [
-    { id: 'c1', authorHandle: 'VPing', authorName: 'VPing', text: '很好用！', parentText: 'XGuru 发布', replyText: '感谢反馈！', risk: 'none', riskNote: '', decision: 'reply', blacklistReason: 'skip', createdAt: now - 600000 },
+    { id: 'c1', authorHandle: 'VPing', authorName: 'VPing', text: '很好用！', parentText: 'xdata 发布', replyText: '感谢反馈！', risk: 'none', riskNote: '', decision: 'reply', blacklistReason: 'skip', createdAt: now - 600000 },
     { id: 'c2', authorHandle: 'AiBot007', authorName: 'AI Bot', text: 'Great project!', replyText: '', risk: 'bot', riskNote: '机械刷赞套话', decision: 'blacklist', blacklistReason: 'bot', createdAt: now - 900000 },
   ];
-  const rgUi = { peekOpen: true, modalOpen: true, items: mockItems, filteredBlacklistCount: 1, muteMenuOpen: true, pendingCount: 1 };
+  const rgUi = { peekOpen: true, modalOpen: true, items: mockItems, filteredBlacklistCount: 1, pendingCount: 1 };
 
   V.setLang('zh');
   const summonZh = V.renderReplyGuardModal(mZh, { replyGuard: { modalOpen: true, items: [], hasScanned: false, loading: false } });
@@ -293,8 +260,8 @@ test('store.js 与 view.js 正确持久化设置、渲染设置页「全局 AI �
   assert.ok(!modalRegenZh.includes('data-rg-draft="c1"'));
 
   const modalZh = V.renderReplyGuardModal(mZh, { replyGuard: rgUi });
-  assert.ok(modalZh.includes('评论区待回复审查') && modalZh.includes('分身：Marc Lou') && modalZh.includes('🤖 疑似 AI 机器人') && modalZh.includes('一键批量回复 (1)'));
-  assert.ok(modalZh.includes('data-act="rg-bl-reason"') && modalZh.includes('今日暂不巡检'));
+  assert.ok(modalZh.includes('评论区待回复审查') && !modalZh.includes('分身：') && modalZh.includes('🤖 疑似 AI 机器人') && modalZh.includes('一键批量回复 (1)'));
+  assert.ok(modalZh.includes('data-act="rg-bl-reason"') && !/今日暂不巡检|2 小时后再查|减少巡检频率|cp-mute-menu/.test(modalZh));
   assert.ok(modalZh.includes('data-rg-draft="c1"') && !modalZh.includes('data-rg-draft="c2"'));
 
   const peekZh = V.renderReplyGuardPeek(mZh, { replyGuard: Object.assign({}, rgUi, { modalOpen: false }) });
@@ -308,13 +275,13 @@ test('store.js 与 view.js 正确持久化设置、渲染设置页「全局 AI �
   const loadingEn = V.renderReplyGuardModal(mEn, { replyGuard: { modalOpen: true, items: [], hasScanned: true, loading: true, phase: 'drafting' } });
   assert.ok(loadingEn.includes('cp-loading rg-magic-stage') && loadingEn.includes('data-rg-wave="1"') && !/[\u4e00-\u9fa5]/.test(loadingEn));
   const modalRegenEn = V.renderReplyGuardModal(mEn, { replyGuard: Object.assign({}, rgUi, { items: regenMock }) });
-  const modalRegenEnClean = modalRegenEn.replace(/很好用！|XGuru 发布|感谢反馈！|机械刷赞套话/g, '');
+  const modalRegenEnClean = modalRegenEn.replace(/很好用！|xdata 发布|感谢反馈！|机械刷赞套话/g, '');
   assert.ok(modalRegenEnClean.includes('Spirit rewriting…') && !/[\u4e00-\u9fa5]/.test(modalRegenEnClean));
 
   const modalEn = V.renderReplyGuardModal(mEn, { replyGuard: rgUi });
   assert.ok(modalEn.includes('Batch Reply Review') && modalEn.includes('Batch Reply (1)'));
   // Exclude mock item Chinese text when checking UI copy
-  const modalEnClean = modalEn.replace(/很好用！|XGuru 发布|感谢反馈！|机械刷赞套话/g, '');
+  const modalEnClean = modalEn.replace(/很好用！|xdata 发布|感谢反馈！|机械刷赞套话/g, '');
   assert.ok(!/[\u4e00-\u9fa5]/.test(modalEnClean), 'English Reply Guard modal must not contain Chinese UI copy');
 
   const peekEn = V.renderReplyGuardPeek(mEn, { replyGuard: Object.assign({}, rgUi, { modalOpen: false }) });
@@ -330,12 +297,12 @@ test('store.js 与 view.js 正确持久化设置、渲染设置页「全局 AI �
   assert.ok(contentJs.indexOf('src/core/reply-guard.js') < contentJs.indexOf('src/content/main.js'));
 
   const tapSrc = fs.readFileSync(path.join(ROOT, 'src', 'page', 'net-tap.js'), 'utf8');
-  assert.ok(tapSrc.includes('xguru:reply-guard-fetch-req'));
-  assert.ok(tapSrc.includes('xguru:reply-guard-send-req'));
+  assert.ok(tapSrc.includes('xdata:reply-guard-fetch-req'));
+  assert.ok(tapSrc.includes('xdata:reply-guard-send-req'));
   assert.ok(tapSrc.includes('CreateTweet'));
 
   const mainSrc = fs.readFileSync(path.join(ROOT, 'src', 'content', 'main.js'), 'utf8');
-  for (const sym of ['sharedAiBrain', 'executeBatchReplySend', 'runReplyGuardScan', 'requestReplyGuardFetch', 'requestReplyGuardSend', 'rg-settings-open', 'rg-set-opt', 'rg-voice', 'rg-quick-voice-submit', 'resolveVoicePayloadForHandle', 'syncRgWaves', 'stopRgWaves']) {
+  for (const sym of ['sharedAiBrain', 'executeBatchReplySend', 'runReplyGuardScan', 'requestReplyGuardFetch', 'requestReplyGuardSend', 'rg-settings-open', 'rg-set-opt', 'syncRgWaves', 'stopRgWaves']) {
     assert.ok(mainSrc.includes(sym), `main.js missing ${sym}`);
   }
   const openModalMatch = mainSrc.match(/function openReplyGuardModal\(\)\s*\{[\s\S]*?\n  \}/);

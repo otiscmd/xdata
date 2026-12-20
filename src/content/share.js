@@ -1,12 +1,10 @@
 /*
- * 分享卡片：用 Canvas 画一张数据海报（带回流应用商店的二维码），
+ * 分享卡片：用 Canvas 画一张数据海报（带开源仓库二维码），
  * 在页面中央弹窗预览，支持「一键 X 发布」（自动填入图文并提交发布）、「填入到 X」（自动打开 X 发帖框、附上图片和文案，由用户自己点发布）与「保存到本地」。
  */
 (function (root) {
   'use strict';
 
-  // 上架后把正式扩展 ID 填在这里；留空时用当前扩展 ID（本地加载的开发版 ID 与商店版不同）
-  const STORE_ID = 'pbnggceodeakkmobobkkghmcdcjcdolb';
   const W = 1080;
   const H = 1350;
   const FONT = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif';
@@ -19,18 +17,8 @@
   const TZ = () => (root.XP && root.XP.tz) || (typeof require === 'function' ? require('../core/tz.js') : null);
   const L = (zh, en) => V().L(zh, en);
 
-  function extId() {
-    const storeId = (V() && V().STORE_ID) || STORE_ID;
-    if (storeId) return storeId;
-    try {
-      return chrome.runtime.id || '';
-    } catch (e) {
-      return '';
-    }
-  }
-  function storeUrl(source) {
-    return `https://chromewebstore.google.com/detail/${extId()}?utm_source=${source}`;
-  }
+  /** 海报二维码与文案链接统一指向本项目开源仓库 */
+  const projectUrl = () => V().LINKS.github;
   function moodIconUrl(id) {
     try {
       return chrome.runtime.getURL(`icons/mood-${id}.png`);
@@ -339,8 +327,8 @@
               const p = enParts((v) => `${v} live views`, (v) => `~${v} verified`, (v) => `${v} from my top post`);
               return p.length ? `😭 No way, today's X views hit ${joinEn(p)}.` : "😭 No way, just checked today's live X views breakdown.";
             })(),
-            zhCta: '如果你也想随时看清今天每条帖子的实时曝光贡献，可以装个蓝V大神试试',
-            enCta: 'Want to see which posts drive your daily views live on X? Try XGuru',
+            zhCta: '如果你也想随时看清今天每条帖子的实时曝光贡献，可以装个 xdata 试试',
+            enCta: 'Want to see which posts drive your daily views live on X? Try xdata',
           },
           {
             id: 'flex',
@@ -354,8 +342,8 @@
               const p = enParts((v) => `${v} total views`, (v) => `~${v} verified`, (v) => `${v} on the top post`);
               return p.length ? `Sharing today's live X views. ${cap(joinEn(p))}.` : "Sharing today's live X views breakdown.";
             })(),
-            zhCta: '想直观查看每天到底哪条帖子最能打的话，可以装个蓝V大神试试',
-            enCta: 'Track your own daily views breakdown and top contributors with XGuru',
+            zhCta: '想直观查看每天到底哪条帖子最能打的话，可以装个 xdata 试试',
+            enCta: 'Track your own daily views breakdown and top contributors with xdata',
           },
           {
             id: 'humble',
@@ -369,8 +357,8 @@
               const p = enParts((v) => `${v} live views`, (v) => `~${v} verified`, (v) => `${v} on one post`);
               return p.length ? `Posted casually on X today and somehow reached ${joinEn(p)}.` : "Posted casually on X today and the live views breakdown surprised me.";
             })(),
-            zhCta: '平时发完也想顺手拆一下单条贡献的话，也可以装个蓝V大神试试',
-            enCta: 'Curious which posts bring in your daily views? Install XGuru to check',
+            zhCta: '平时发完也想顺手拆一下单条贡献的话，也可以装个 xdata 试试',
+            enCta: 'Curious which posts bring in your daily views? Install xdata to check',
           },
           {
             id: 'milestone',
@@ -384,8 +372,8 @@
               const p = enParts((v) => `${v} views today`, (v) => `~${v} verified`, (v) => `${v} top gain`);
               return p.length ? `Quick X check-in. Sitting at ${joinEn(p)} today.` : "Quick X check-in. Tracking today's live views.";
             })(),
-            zhCta: '也在认真日更、想盯着每天曝光明细复盘的朋友，可以装个蓝V大神试试',
-            enCta: 'Building daily on X and want per-post view breakdowns? Try XGuru',
+            zhCta: '也在认真日更、想盯着每天曝光明细复盘的朋友，可以装个 xdata 试试',
+            enCta: 'Building daily on X and want per-post view breakdowns? Try xdata',
           },
           {
             id: 'omg',
@@ -399,8 +387,8 @@
               const p = enParts((v) => `${v} views today`, (v) => `~${v} verified`, (v) => `${v} from one post`);
               return p.length ? `😱 Wild numbers. Opened today's breakdown and saw ${joinEn(p)}.` : "😱 Wild numbers in today's X views breakdown.";
             })(),
-            zhCta: '如果你也想实时看清每天每小时的曝光起伏和贡献榜，抓紧装个蓝V大神试试',
-            enCta: 'Want live hourly curves and top contributor stats on X? Try XGuru',
+            zhCta: '如果你也想实时看清每天每小时的曝光起伏和贡献榜，抓紧装个 xdata 试试',
+            enCta: 'Want live hourly curves and top contributor stats on X? Try xdata',
           },
           {
             id: 'mindblown',
@@ -414,8 +402,8 @@
               const p = enParts((v) => `${v} views`, (v) => `~${v} verified`, (v) => `${v} top gain`);
               return p.length ? `🤯 Mind blown breaking down today's X traffic. ${cap(joinEn(p))}.` : "🤯 Mind blown seeing where today's X traffic actually came from.";
             })(),
-            zhCta: '想看清每天的流量到底是谁带起来的，也可以装个蓝V大神试试',
-            enCta: 'See which exact posts drive your live X views with XGuru',
+            zhCta: '想看清每天的流量到底是谁带起来的，也可以装个 xdata 试试',
+            enCta: 'See which exact posts drive your live X views with xdata',
           },
           {
             id: 'speechless',
@@ -429,8 +417,8 @@
               const p = enParts((v) => `${v} views`, (v) => `~${v} verified`, (v) => `${v} top post`);
               return p.length ? `😅 Did not expect today's X views to climb like this. ${cap(joinEn(p))}.` : "😅 Did not expect today's X views curve to move like this.";
             })(),
-            zhCta: '如果你也想顺手复盘每天的单条曝光明细，也可以装个蓝V大神试试',
-            enCta: 'If you want an easy view breakdown right on X, give XGuru a try',
+            zhCta: '如果你也想顺手复盘每天的单条曝光明细，也可以装个 xdata 试试',
+            enCta: 'If you want an easy view breakdown right on X, give xdata a try',
           },
           {
             id: 'hype',
@@ -444,8 +432,8 @@
               const p = enParts((v) => `${v} views today`, (v) => `~${v} verified`, (v) => `${v} top gain`);
               return p.length ? `🔥 Momentum is kicking in. Hit ${joinEn(p)} on X today!` : "🔥 Today's live X views curve is picking up fast!";
             })(),
-            zhCta: '正在冲击高曝光和内容奖励的朋友，想实时盯盘复盘的话，可以装个蓝V大神试试',
-            enCta: 'Chasing higher reach on X? Track your daily breakdown live with XGuru',
+            zhCta: '正在冲击高曝光和内容奖励的朋友，想实时盯盘复盘的话，可以装个 xdata 试试',
+            enCta: 'Chasing higher reach on X? Track your daily breakdown live with xdata',
           },
         ]
       : [
@@ -461,8 +449,8 @@
               const p = enParts((v) => `${v} total views`, (v) => `${v} verified`, (v) => `${v} on my top post`);
               return p.length ? `😭 No way, my last 7 days on X hit ${joinEn(p)}.` : '😭 No way, just pulled my 7-day X views breakdown.';
             })(),
-            zhCta: '如果你也想每周一眼看清总曝光走势和爆款贡献，可以装个蓝V大神试试',
-            enCta: 'Want weekly view trends and top-post breakdowns right on X? Try XGuru',
+            zhCta: '如果你也想每周一眼看清总曝光走势和爆款贡献，可以装个 xdata 试试',
+            enCta: 'Want weekly view trends and top-post breakdowns right on X? Try xdata',
           },
           {
             id: 'flex',
@@ -476,8 +464,8 @@
               const p = enParts((v) => `${v} total views`, (v) => `${v} verified`, (v) => `${v} top post`);
               return p.length ? `Sharing my 7-day X views breakdown. ${cap(joinEn(p))}.` : 'Sharing my 7-day X views breakdown.';
             })(),
-            zhCta: '想直观对比新帖和老帖 7 天贡献的话，可以装个蓝V大神试试',
-            enCta: 'See what your posts pulled in over 7 days with XGuru',
+            zhCta: '想直观对比新帖和老帖 7 天贡献的话，可以装个 xdata 试试',
+            enCta: 'See what your posts pulled in over 7 days with xdata',
           },
           {
             id: 'humble',
@@ -491,8 +479,8 @@
               const p = enParts((v) => `${v} views`, (v) => `${v} verified`, (v) => `${v} on one post`);
               return p.length ? `Posting as usual this week and somehow reached ${joinEn(p)} in 7d.` : 'Posting as usual this week and my 7-day breakdown looks solid.';
             })(),
-            zhCta: '想顺手复盘自己每周到底哪类内容最稳，也可以装个蓝V大神试试',
-            enCta: 'Curious how your 7-day reach stacks up per post? Install XGuru',
+            zhCta: '想顺手复盘自己每周到底哪类内容最稳，也可以装个 xdata 试试',
+            enCta: 'Curious how your 7-day reach stacks up per post? Install xdata',
           },
           {
             id: 'milestone',
@@ -506,8 +494,8 @@
               const p = enParts((v) => `${v} views`, (v) => `${v} verified`, (v) => `${v} top post`);
               return p.length ? `Weekly X check-in. Closed 7 days with ${joinEn(p)}.` : 'Weekly X check-in. Reviewing my 7-day views breakdown.';
             })(),
-            zhCta: '也在按周复盘 X 曝光结构的朋友，可以装个蓝V大神试试',
-            enCta: 'Doing weekly X content reviews? Get clear view breakdowns with XGuru',
+            zhCta: '也在按周复盘 X 曝光结构的朋友，可以装个 xdata 试试',
+            enCta: 'Doing weekly X content reviews? Get clear view breakdowns with xdata',
           },
           {
             id: 'omg',
@@ -521,8 +509,8 @@
               const p = enParts((v) => `${v} total views`, (v) => `${v} verified`, (v) => `${v} from one post`);
               return p.length ? `😱 Wild week on X. Pulled ${joinEn(p)} over the last 7 days.` : '😱 Wild week on X looking at my 7-day breakdown.';
             })(),
-            zhCta: '如果你想一眼看懂 7 天蓝V曝光曲线和老帖长尾，抓紧装个蓝V大神试试',
-            enCta: 'Track 7-day verified view curves and post gains right on X with XGuru',
+            zhCta: '如果你想一眼看懂 7 天蓝V曝光曲线和老帖长尾，抓紧装个 xdata 试试',
+            enCta: 'Track 7-day verified view curves and post gains right on X with xdata',
           },
           {
             id: 'mindblown',
@@ -536,8 +524,8 @@
               const p = enParts((v) => `${v} views`, (v) => `${v} verified`, (v) => `${v} top contributor`);
               return p.length ? `🤯 Mind blown seeing the 7-day breakdown. ${cap(joinEn(p))}.` : '🤯 Mind blown seeing what really drove my 7-day views on X.';
             })(),
-            zhCta: '想直观看到近 7 天流量构成和最高回报内容的，也可以装个蓝V大神试试',
-            enCta: 'See your 7-day view curve and top contributors directly on X with XGuru',
+            zhCta: '想直观看到近 7 天流量构成和最高回报内容的，也可以装个 xdata 试试',
+            enCta: 'See your 7-day view curve and top contributors directly on X with xdata',
           },
           {
             id: 'speechless',
@@ -551,8 +539,8 @@
               const p = enParts((v) => `${v} views`, (v) => `${v} verified`, (v) => `${v} top post`);
               return p.length ? `😅 Did not expect my 7-day X reach to add up like that. ${cap(joinEn(p))}.` : '😅 Did not expect my 7-day X breakdown to jump like this.';
             })(),
-            zhCta: '如果你也想顺手看看自己这周每条帖子的表现，也可以装个蓝V大神试试',
-            enCta: 'Check which posts carried your last 7 days on X with XGuru',
+            zhCta: '如果你也想顺手看看自己这周每条帖子的表现，也可以装个 xdata 试试',
+            enCta: 'Check which posts carried your last 7 days on X with xdata',
           },
           {
             id: 'hype',
@@ -566,8 +554,8 @@
               const p = enParts((v) => `${v} views`, (v) => `${v} verified`, (v) => `${v} on top`);
               return p.length ? `🔥 What a 7-day run on X. Closed out ${joinEn(p)}!` : '🔥 Strong 7-day views run on X. Keeping the streak going!';
             })(),
-            zhCta: '想每周持续跟踪蓝V曝光和爆款走势的朋友，可以装个蓝V大神试试',
-            enCta: 'Keep tabs on your 7-day verified views and top posts with XGuru',
+            zhCta: '想每周持续跟踪蓝V曝光和爆款走势的朋友，可以装个 xdata 试试',
+            enCta: 'Keep tabs on your 7-day verified views and top posts with xdata',
           },
         ];
 
@@ -583,7 +571,7 @@
   /** 填入 X 发帖框的多组分享文案模板：先站在用户视角晒数据，最后顺带推荐安装 */
   function postTemplates(d) {
     const V_ = V();
-    const url = storeUrl('x_post');
+    const url = projectUrl();
     const joinEn = (arr) => (arr.length <= 1 ? arr[0] || '' : arr.length === 2 ? `${arr[0]} and ${arr[1]}` : `${arr.slice(0, -1).join(', ')}, and ${arr[arr.length - 1]}`);
     const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
     if (d && d.cardType === 'exposure') return exposureTemplates(d, url, joinEn, cap);
@@ -736,8 +724,8 @@
           iconPath: 'icons/mood-shock.png',
           icon: moodIconUrl('shock'),
           text: L(
-            `${zhShock}\n\n如果你也想随时看自己的 X 收益预估和爆款数据，也可以装个蓝V大神试试\n${url}`,
-            `${enShock}\n\nIf you want to track your own payout estimates and top posts, install XGuru and give it a try\n${url}`,
+            `${zhShock}\n\n如果你也想随时看自己的 X 收益预估和爆款数据，也可以装个 xdata 试试\n${url}`,
+            `${enShock}\n\nIf you want to track your own payout estimates and top posts, install xdata and give it a try\n${url}`,
           ),
         },
         {
@@ -746,8 +734,8 @@
           iconPath: 'icons/mood-flex.png',
           icon: moodIconUrl('flex'),
           text: L(
-            `${zhFlex}\n\n如果你也想随时看自己的 X 收益预估和爆款数据，也可以装个蓝V大神试试\n${url}`,
-            `${enFlex}\n\nIf you want to track your own payout estimates and top posts, install XGuru and give it a try\n${url}`,
+            `${zhFlex}\n\n如果你也想随时看自己的 X 收益预估和爆款数据，也可以装个 xdata 试试\n${url}`,
+            `${enFlex}\n\nIf you want to track your own payout estimates and top posts, install xdata and give it a try\n${url}`,
           ),
         },
         {
@@ -756,8 +744,8 @@
           iconPath: 'icons/mood-humble.png',
           icon: moodIconUrl('humble'),
           text: L(
-            `${zhHumble}\n\n想顺手看下自己能分多少的话，也可以装个蓝V大神试试\n${url}`,
-            `${enHumble}\n\nIf you're curious what your own payouts and top posts look like, install XGuru and try it out\n${url}`,
+            `${zhHumble}\n\n想顺手看下自己能分多少的话，也可以装个 xdata 试试\n${url}`,
+            `${enHumble}\n\nIf you're curious what your own payouts and top posts look like, install xdata and try it out\n${url}`,
           ),
         },
         {
@@ -766,8 +754,8 @@
           iconPath: 'icons/mood-milestone.png',
           icon: moodIconUrl('milestone'),
           text: L(
-            `${zhMile}\n\n也在认真做 X 账号的朋友，想实时追踪收益预估和爆款的话，可以装个蓝V大神试试\n${url}`,
-            `${enMile}\n\nIf you're building on X and want live payout estimates and top post stats, install XGuru to try\n${url}`,
+            `${zhMile}\n\n也在认真做 X 账号的朋友，想实时追踪收益预估和爆款的话，可以装个 xdata 试试\n${url}`,
+            `${enMile}\n\nIf you're building on X and want live payout estimates and top post stats, install xdata to try\n${url}`,
           ),
         },
         {
@@ -776,8 +764,8 @@
           iconPath: 'icons/mood-omg.png',
           icon: moodIconUrl('omg'),
           text: L(
-            `${zhOmg}\n\n如果你也想实时看自己的 X 收益预估和爆款数据，抓紧装个蓝V大神试试\n${url}`,
-            `${enOmg}\n\nIf you want live payout estimates and top post tracking on X, install XGuru and try it\n${url}`,
+            `${zhOmg}\n\n如果你也想实时看自己的 X 收益预估和爆款数据，抓紧装个 xdata 试试\n${url}`,
+            `${enOmg}\n\nIf you want live payout estimates and top post tracking on X, install xdata and try it\n${url}`,
           ),
         },
         {
@@ -786,8 +774,8 @@
           iconPath: 'icons/mood-mindblown.png',
           icon: moodIconUrl('mindblown'),
           text: L(
-            `${zhMind}\n\n想第一时间看清自己能分多少收益和哪条最爆，也可以装个蓝V大神试试\n${url}`,
-            `${enMind}\n\nWant to see your own payout estimates and top posts live? Install XGuru to try\n${url}`,
+            `${zhMind}\n\n想第一时间看清自己能分多少收益和哪条最爆，也可以装个 xdata 试试\n${url}`,
+            `${enMind}\n\nWant to see your own payout estimates and top posts live? Install xdata to try\n${url}`,
           ),
         },
         {
@@ -796,8 +784,8 @@
           iconPath: 'icons/mood-speechless.png',
           icon: moodIconUrl('speechless'),
           text: L(
-            `${zhSpeech}\n\n如果你也想顺手看看自己的收益预估和爆款数据，也可以装个蓝V大神试试\n${url}`,
-            `${enSpeech}\n\nIf you want to keep an eye on your own payout estimates and top posts, try XGuru\n${url}`,
+            `${zhSpeech}\n\n如果你也想顺手看看自己的收益预估和爆款数据，也可以装个 xdata 试试\n${url}`,
+            `${enSpeech}\n\nIf you want to keep an eye on your own payout estimates and top posts, try xdata\n${url}`,
           ),
         },
         {
@@ -806,8 +794,8 @@
           iconPath: 'icons/mood-hype.png',
           icon: moodIconUrl('hype'),
           text: L(
-            `${zhHype}\n\n也在冲 X 创作者收益的朋友，想实时盯着预估金额和爆款的话，可以装个蓝V大神试试\n${url}`,
-            `${enHype}\n\nIf you're pushing X Creator Rewards too and want live payout tracking, try XGuru\n${url}`,
+            `${zhHype}\n\n也在冲 X 创作者收益的朋友，想实时盯着预估金额和爆款的话，可以装个 xdata 试试\n${url}`,
+            `${enHype}\n\nIf you're pushing X Creator Rewards too and want live payout tracking, try xdata\n${url}`,
           ),
         },
       ];
@@ -905,8 +893,8 @@
         iconPath: 'icons/mood-shock.png',
         icon: moodIconUrl('shock'),
         text: L(
-          `${zhShock}\n\n如果你也想随时看自己的蓝V曝光进度和爆款数据，也可以装个蓝V大神试试\n${url}`,
-          `${enShock}\n\nIf you want to track your own verified views and top posts, install XGuru and give it a try\n${url}`,
+          `${zhShock}\n\n如果你也想随时看自己的蓝V曝光进度和爆款数据，也可以装个 xdata 试试\n${url}`,
+          `${enShock}\n\nIf you want to track your own verified views and top posts, install xdata and give it a try\n${url}`,
         ),
       },
       {
@@ -915,8 +903,8 @@
         iconPath: 'icons/mood-flex.png',
         icon: moodIconUrl('flex'),
         text: L(
-          `${zhFlex}\n\n如果你也想随时看自己的蓝V曝光进度和爆款数据，也可以装个蓝V大神试试\n${url}`,
-          `${enFlex}\n\nIf you want to track your own verified views and top posts, install XGuru and give it a try\n${url}`,
+          `${zhFlex}\n\n如果你也想随时看自己的蓝V曝光进度和爆款数据，也可以装个 xdata 试试\n${url}`,
+          `${enFlex}\n\nIf you want to track your own verified views and top posts, install xdata and give it a try\n${url}`,
         ),
       },
       {
@@ -925,8 +913,8 @@
         iconPath: 'icons/mood-humble.png',
         icon: moodIconUrl('humble'),
         text: L(
-          `${zhHumble}\n\n想顺手盯着自己离开通还差多少的话，也可以装个蓝V大神试试\n${url}`,
-          `${enHumble}\n\nIf you're curious how close you are to qualifying, install XGuru and try it out\n${url}`,
+          `${zhHumble}\n\n想顺手盯着自己离开通还差多少的话，也可以装个 xdata 试试\n${url}`,
+          `${enHumble}\n\nIf you're curious how close you are to qualifying, install xdata and try it out\n${url}`,
         ),
       },
       {
@@ -935,8 +923,8 @@
         iconPath: 'icons/mood-milestone.png',
         icon: moodIconUrl('milestone'),
         text: L(
-          `${zhMile}\n\n也在冲内容奖励门槛的朋友，想实时看曝光进度和爆款的话，可以装个蓝V大神试试\n${url}`,
-          `${enMile}\n\nIf you're working toward Creator Rewards and want live progress tracking, install XGuru to try\n${url}`,
+          `${zhMile}\n\n也在冲内容奖励门槛的朋友，想实时看曝光进度和爆款的话，可以装个 xdata 试试\n${url}`,
+          `${enMile}\n\nIf you're working toward Creator Rewards and want live progress tracking, install xdata to try\n${url}`,
         ),
       },
       {
@@ -945,8 +933,8 @@
         iconPath: 'icons/mood-omg.png',
         icon: moodIconUrl('omg'),
         text: L(
-          `${zhOmg}\n\n如果你也想随时盯着自己的蓝V曝光进度和爆款，抓紧装个蓝V大神试试\n${url}`,
-          `${enOmg}\n\nIf you want to track your own verified views and top posts, install XGuru and try it\n${url}`,
+          `${zhOmg}\n\n如果你也想随时盯着自己的蓝V曝光进度和爆款，抓紧装个 xdata 试试\n${url}`,
+          `${enOmg}\n\nIf you want to track your own verified views and top posts, install xdata and try it\n${url}`,
         ),
       },
       {
@@ -955,8 +943,8 @@
         iconPath: 'icons/mood-mindblown.png',
         icon: moodIconUrl('mindblown'),
         text: L(
-          `${zhMind}\n\n想看清自己离开通收益还差多少和哪条最爆，也可以装个蓝V大神试试\n${url}`,
-          `${enMind}\n\nWant to see how close you are to Creator Rewards live? Install XGuru to try\n${url}`,
+          `${zhMind}\n\n想看清自己离开通收益还差多少和哪条最爆，也可以装个 xdata 试试\n${url}`,
+          `${enMind}\n\nWant to see how close you are to Creator Rewards live? Install xdata to try\n${url}`,
         ),
       },
       {
@@ -965,8 +953,8 @@
         iconPath: 'icons/mood-speechless.png',
         icon: moodIconUrl('speechless'),
         text: L(
-          `${zhSpeech}\n\n如果你也想顺手看看自己的曝光进度和爆款数据，也可以装个蓝V大神试试\n${url}`,
-          `${enSpeech}\n\nIf you want to keep an eye on your own progress and top posts, try XGuru\n${url}`,
+          `${zhSpeech}\n\n如果你也想顺手看看自己的曝光进度和爆款数据，也可以装个 xdata 试试\n${url}`,
+          `${enSpeech}\n\nIf you want to keep an eye on your own progress and top posts, try xdata\n${url}`,
         ),
       },
       {
@@ -975,8 +963,8 @@
         iconPath: 'icons/mood-hype.png',
         icon: moodIconUrl('hype'),
         text: L(
-          `${zhHype}\n\n也在冲 X 内容奖励门槛的朋友，想实时盯着进度和爆款的话，可以装个蓝V大神试试\n${url}`,
-          `${enHype}\n\nIf you're pushing for Creator Rewards too and want live tracking, try XGuru\n${url}`,
+          `${zhHype}\n\n也在冲 X 内容奖励门槛的朋友，想实时盯着进度和爆款的话，可以装个 xdata 试试\n${url}`,
+          `${enHype}\n\nIf you're pushing for Creator Rewards too and want live tracking, try xdata\n${url}`,
         ),
       },
     ];
@@ -1640,7 +1628,7 @@
 
   function drawFooter(g, qy, qs) {
     const qx = W - 72 - qs;
-    const matrix = root.XP.qr.encode(storeUrl('share_card'));
+    const matrix = root.XP.qr.encode(projectUrl());
     shadowCard(g, qx - 12, qy - 12, qs + 24, qs + 24, 20);
     const n = matrix.length;
     const cell = qs / n;
@@ -1650,10 +1638,10 @@
     g.textAlign = 'right';
     g.fillStyle = INK;
     font(g, 34, 800);
-    g.fillText(L('蓝V大神 · X 创作者收益助手', 'XGuru · X creator earnings tracker'), qrTextX, qy + 60);
+    g.fillText(L('xdata · X 创作者收益助手', 'xdata · X creator earnings tracker'), qrTextX, qy + 60);
     g.fillStyle = MUTE;
     font(g, 26, 500);
-    g.fillText(L('扫码立即加入', 'Scan to join now'), qrTextX, qy + 106);
+    g.fillText(L('扫码查看项目', 'Scan for the project'), qrTextX, qy + 106);
     g.textAlign = 'left';
   }
 
@@ -2060,7 +2048,7 @@
     }
     const labelRe = isReply ? /^(回复|Reply|发帖|发布|Post)$/i : /^(发帖|发布|Post)$/i;
     return [...rootScope.querySelectorAll('button, [role="button"]')].find((btn) => {
-      if (btn.hasAttribute && btn.hasAttribute('data-xguru-write-btn')) return false;
+      if (btn.hasAttribute && btn.hasAttribute('data-xdata-write-btn')) return false;
       if (!isVisibleElement(btn)) return false;
       const label = [btn.getAttribute('aria-label'), btn.textContent].filter(Boolean).join(' ').trim();
       return labelRe.test(label);
@@ -2732,7 +2720,7 @@ button.b.loading { opacity: .88; cursor: progress; }
     const templates = orderTemplates(postTemplates(d), lastUsedId);
     let activeId = templates[0].id;
     hostEl = document.createElement('div');
-    hostEl.id = 'xguru-share';
+    hostEl.id = 'xdata-share';
     hostEl.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483600;';
     const sh = hostEl.attachShadow({ mode: 'open' });
     sh.innerHTML = `<style>${CSS}</style>
@@ -2961,8 +2949,8 @@ button.b.loading { opacity: .88; cursor: progress; }
           return `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}`;
         })();
       const prefix = d.cardType === 'exposure'
-        ? (d.scope === 'today' ? L('蓝V大神-今日曝光', 'XGuru-today-views') : L('蓝V大神-近7天曝光', 'XGuru-7d-views'))
-        : L('蓝V大神', 'XGuru');
+        ? (d.scope === 'today' ? L('xdata-今日曝光', 'xdata-today-views') : L('xdata-近7天曝光', 'xdata-7d-views'))
+        : L('xdata', 'xdata');
       a.href = url;
       a.download = `${prefix}-${ymd}.png`;
       document.body.appendChild(a);
@@ -3123,7 +3111,7 @@ button.b.loading { opacity: .88; cursor: progress; }
     collectExposure,
     posterMetrics,
     draw,
-    storeUrl,
+    projectUrl,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { share: api });

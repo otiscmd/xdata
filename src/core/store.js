@@ -6,7 +6,6 @@
   'use strict';
 
   const Radar = () => (root.XP && root.XP.radar) || (typeof require === 'function' ? require('./radar.js') : null);
-  const Benchmarks = () => (root.XP && root.XP.benchmarks) || (typeof require === 'function' ? require('./benchmarks.js') : null);
   const TZ = () => (root.XP && root.XP.tz) || (typeof require === 'function' ? require('./tz.js') : null);
 
   const KEEP_DAYS = 400;
@@ -37,16 +36,11 @@
       radarTemplates: {},
       gqlTemplates: {},
       radar: { items: [], updatedAt: 0, lastAutoSyncAt: 0 },
-      benchmarks: { list: [], candidates: [], dismissed: [], updatedAt: 0, lastAutoSyncAt: 0 },
-      copilot: { peekDay: '', peekCount: 0, lastPeekAt: 0, mutedUntil: 0, seenIds: [], adopted: [] },
-      replyGuard: { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '', peekCount: 0, mutedUntil: 0 },
-      topFormula: {},
+      copilot: { peekDay: '', peekCount: 0, lastPeekAt: 0, seenIds: [], adopted: [] },
+      replyGuard: { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '', peekCount: 0 },
       grokQuota: null,
       rateLimitUntil: 0,
       onboardStarted: false,
-      onboardSpotlightDismissed: false,
-      onboardCelebrated: false,
-      onboardHomeHintPending: false,
       updated: { overview: 0, content: 0, ocr: 0, syncAttempt: 0 },
     };
   }
@@ -295,7 +289,11 @@
   async function load(handle) {
     const k = key(handle);
     const r = await chrome.storage.local.get(k);
-    return r[k] || emptyAccount(handle);
+    const acct = r[k] || emptyAccount(handle);
+    delete acct.benchmarks; // 对标模块已移除，旧数据随下次保存清掉
+    if (acct.copilot && typeof acct.copilot === 'object') delete acct.copilot.mutedUntil; // 免打扰已移除
+    if (acct.replyGuard && typeof acct.replyGuard === 'object') delete acct.replyGuard.mutedUntil;
+    return acct;
   }
 
   async function save(acct) {
@@ -334,55 +332,34 @@
     lastShareTemplate: null,
     panelTab: 'me',
     radarFilter: 'all',
-    bmTrack: 'all',
-    bmRange: 7,
-    bmSort: 'views',
-    copilotAutoPeek: true,
-    copilotPeekFreq: 'normal',
-    copilotFeedBtn: true,
-    feedVelocityBadge: true,
-    replyGuardAutoPeek: true,
+    // 开关类设置除「自动同步看板数据」外一律默认关闭
+    popupPrefsV: 2,
+    popupVelocityHover: false,
+    popupHoverTips: false,
+    copilotAutoPeek: false,
+    copilotFeedBtn: false,
+    feedVelocityBadge: false,
+    replyGuardAutoPeek: false,
     replyGuardWindowHours: 24,
     replyGuardBatchLimit: 5,
-    replyGuardPeekFreq: 'normal',
-    replyGuardVoiceHandle: '',
     copilotTemplate: 'contrarian',
     copilotReplyTemplate: 'witty',
-    copilotVoiceHandle: '',
     copilotPersona: '',
     aiProvider: 'x-grok',
     aiBaseUrl: '',
     aiModel: '',
-    proActive: false,
-    proEmail: '',
-    proPlan: '',
-    proPeriodEnd: '',
-    proSyncedAt: '',
   };
 
   async function loadAiKey() {
-    const r = await chrome.storage.local.get('xguruAiKey');
-    return String(r.xguruAiKey || '').trim();
+    const r = await chrome.storage.local.get('xdataAiKey');
+    if (r.xdataAiKey != null) return String(r.xdataAiKey).trim();
+    const old = await chrome.storage.local.get('xguruAiKey'); // 改名前保存的 Key
+    return String(old.xguruAiKey || '').trim();
   }
 
   async function saveAiKey(apiKey) {
-    await chrome.storage.local.set({ xguruAiKey: String(apiKey || '').trim() });
-  }
-
-  async function loadProToken() {
-    const r = await chrome.storage.local.get('xguruProToken');
-    return String(r.xguruProToken || '').trim();
-  }
-
-  async function saveProToken(token) {
-    await chrome.storage.local.set({ xguruProToken: String(token || '').trim() });
-  }
-
-  function sanitizeVoiceHandle(raw) {
-    const B = Benchmarks();
-    if (B && typeof B.normalizeHandle === 'function') return B.normalizeHandle(raw) || '';
-    const s = String(raw || '').replace(/^@+/, '').trim();
-    return /^[A-Za-z0-9_]{1,15}$/.test(s) ? s : '';
+    await chrome.storage.local.set({ xdataAiKey: String(apiKey || '').trim() });
+    if (chrome.storage.local.remove) await chrome.storage.local.remove('xguruAiKey');
   }
 
   function sanitizeTimezone(raw) {
@@ -395,20 +372,31 @@
     return s;
   }
 
+  /** 旧版设置：丢弃 Pro 字段；首次升级时把开关类设置（自动同步除外）重置为默认关闭 */
+  function migrateSettings(raw) {
+    const out = Object.assign({}, raw);
+    for (const k of ['proActive', 'proEmail', 'proPlan', 'proPeriodEnd', 'proSyncedAt']) delete out[k];
+    if (out.aiProvider === 'xguru-pro') out.aiProvider = 'x-grok';
+    for (const k of ['popupOnboard', 'popupSpotlight', 'popupCelebrate', 'bmTrack', 'bmRange', 'bmSort', 'copilotVoiceHandle', 'replyGuardVoiceHandle', 'copilotPeekFreq', 'replyGuardPeekFreq']) delete out[k];
+    if (out.panelTab === 'benchmarks') out.panelTab = 'me';
+    // 升级到 v2 时把所有开关（自动同步除外）重置为默认关闭一次，之后保留用户的选择
+    if (!(Number(out.popupPrefsV) >= 2)) {
+      for (const k of ['popupVelocityHover', 'popupHoverTips', 'copilotAutoPeek', 'copilotFeedBtn', 'feedVelocityBadge', 'replyGuardAutoPeek']) delete out[k];
+      delete out.popupPrefsV;
+    }
+    return out;
+  }
+
   async function loadSettings() {
     const r = await chrome.storage.local.get('settings');
-    const s = Object.assign({}, DEFAULT_SETTINGS, r.settings || {});
+    const s = Object.assign({}, DEFAULT_SETTINGS, migrateSettings(r.settings));
     if (s.range !== 7 && s.range !== 30) s.range = 30; // 旧版的 28 天统一改为近 30 天
-    s.autoSync = true;
+    s.autoSync = s.autoSync !== false; // 默认开启，可在设置里关闭改为手动刷新
     s.syncIntervalMin = 3;
     s.timezone = sanitizeTimezone(s.timezone);
     s.copilotPersona = String(s.copilotPersona || '').replace(/\r\n?/g, '\n').trim().slice(0, 2000);
-    s.copilotVoiceHandle = sanitizeVoiceHandle(s.copilotVoiceHandle);
-    s.copilotPeekFreq = s.copilotPeekFreq === 'low' ? 'low' : 'normal';
     s.replyGuardWindowHours = [12, 24, 48, 72, 168].includes(Number(s.replyGuardWindowHours)) ? Number(s.replyGuardWindowHours) : 24;
     s.replyGuardBatchLimit = [3, 5, 8, 10].includes(Number(s.replyGuardBatchLimit)) ? Number(s.replyGuardBatchLimit) : 5;
-    s.replyGuardPeekFreq = s.replyGuardPeekFreq === 'low' ? 'low' : 'normal';
-    s.replyGuardVoiceHandle = sanitizeVoiceHandle(s.replyGuardVoiceHandle);
     return s;
   }
 
@@ -416,12 +404,8 @@
     const s = Object.assign(await loadSettings(), patch);
     s.timezone = sanitizeTimezone(s.timezone);
     s.copilotPersona = String(s.copilotPersona || '').replace(/\r\n?/g, '\n').trim().slice(0, 2000);
-    s.copilotVoiceHandle = sanitizeVoiceHandle(s.copilotVoiceHandle);
-    s.copilotPeekFreq = s.copilotPeekFreq === 'low' ? 'low' : 'normal';
     s.replyGuardWindowHours = [12, 24, 48, 72, 168].includes(Number(s.replyGuardWindowHours)) ? Number(s.replyGuardWindowHours) : 24;
     s.replyGuardBatchLimit = [3, 5, 8, 10].includes(Number(s.replyGuardBatchLimit)) ? Number(s.replyGuardBatchLimit) : 5;
-    s.replyGuardPeekFreq = s.replyGuardPeekFreq === 'low' ? 'low' : 'normal';
-    s.replyGuardVoiceHandle = sanitizeVoiceHandle(s.replyGuardVoiceHandle);
     await chrome.storage.local.set({ settings: s });
     return s;
   }
@@ -443,24 +427,6 @@
     const R = Radar();
     if (!R) return acct;
     acct.radar = R.mergeRadar(acct.radar, incomingTweets, acct.posts, acct.handle, now);
-    const B = Benchmarks();
-    if (B) B.ingestPassiveTweets(acct, incomingTweets, now);
-    const bmList = acct.benchmarks && Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list : [];
-    const dismissed = acct.benchmarks && Array.isArray(acct.benchmarks.dismissed) ? acct.benchmarks.dismissed : [];
-    const prevCand = acct.benchmarks && Array.isArray(acct.benchmarks.candidates) ? acct.benchmarks.candidates : [];
-    acct.benchmarks = Object.assign(
-      { list: [], candidates: [], dismissed: [], updatedAt: 0, lastAutoSyncAt: 0 },
-      acct.benchmarks,
-      { candidates: R.discoverCandidates(incomingTweets, bmList, acct.handle, prevCand, dismissed, now) }
-    );
-    return acct;
-  }
-
-  function mergeBenchmarkData(acct, handle, profile, tweets, now, opts) {
-    const B = Benchmarks();
-    if (!B) return acct;
-    if (profile) B.mergeBenchmarkProfile(acct, handle, profile, now);
-    if (Array.isArray(tweets)) B.mergeBenchmarkTweets(acct, handle, tweets, now, opts);
     return acct;
   }
 
@@ -478,38 +444,8 @@
     return acct;
   }
 
-  function saveTopFormula(acct, sliceKey, entry) {
-    if (!acct || !sliceKey || !entry || !Array.isArray(entry.bullets) || !entry.bullets.length) return acct;
-    if (!acct.topFormula || typeof acct.topFormula !== 'object') acct.topFormula = {};
-    const cleanBullets = entry.bullets
-      .map((b) => String(b || '').trim().slice(0, 160))
-      .filter(Boolean)
-      .slice(0, 3);
-    if (!cleanBullets.length) return acct;
-    const cleanTopics = Array.isArray(entry.topics)
-      ? entry.topics.map((t) => String(t || '').trim().slice(0, 80)).filter(Boolean).slice(0, 3)
-      : [];
-    acct.topFormula[String(sliceKey)] = {
-      v: Number(entry.v) || 2,
-      bullets: cleanBullets,
-      topics: cleanTopics,
-      text: cleanBullets.join('\n'),
-      topSig: String(entry.topSig || ''),
-      updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : Date.now(),
-      provider: String(entry.provider || 'x-grok'),
-    };
-    const keys = Object.keys(acct.topFormula);
-    if (keys.length > 16) {
-      keys
-        .sort((a, b) => ((acct.topFormula[a] && acct.topFormula[a].updatedAt) || 0) - ((acct.topFormula[b] && acct.topFormula[b].updatedAt) || 0))
-        .slice(0, keys.length - 16)
-        .forEach((k) => { delete acct.topFormula[k]; });
-    }
-    return acct;
-  }
-
   const api = {
-    emptyAccount, mergeOverview, mergeContent, mergeArticleTitles, mergeOcr, recordPostSnaps, recordTodayTrace, mergeRadarData, mergeBenchmarkData, saveTopFormula, updateRateLimit, load, save, update, loadSettings, saveSettings, loadAiKey, saveAiKey, loadProToken, saveProToken, loadLastHandle, saveLastHandle, clearAll, DEFAULT_SETTINGS,
+    emptyAccount, mergeOverview, mergeContent, mergeArticleTitles, mergeOcr, recordPostSnaps, recordTodayTrace, mergeRadarData, updateRateLimit, load, save, update, loadSettings, saveSettings, loadAiKey, saveAiKey, loadLastHandle, saveLastHandle, clearAll, DEFAULT_SETTINGS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { store: api });

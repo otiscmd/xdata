@@ -1,7 +1,7 @@
 /*
  * 创作副驾核心逻辑：
  * 1. 从用户自己的历史高表现推文提取表达 DNA（语气、长度、带图习惯）；
- * 2. 结合方法论模板与热点/对标素材组装 Prompt，并解析流式草稿输出；
+ * 2. 结合方法论模板与热点素材组装 Prompt，并解析流式草稿输出；
  * 3. 管理小精灵主动探头频控与采纳草稿的曝光结果回流统计。
  */
 (function (root) {
@@ -12,15 +12,10 @@
   const HOUR_MS = 3600000;
   const PEEK_PROFILES = {
     normal: { cooldownMs: 45 * 60000, maxPerDay: 5, minViews: 3000, minVelocity: 1000 },
-    low: { cooldownMs: 3 * HOUR_MS, maxPerDay: 1, minViews: 10000, minVelocity: 3000 },
   };
   const MAX_PERSONA_LEN = 2000;
   const MAX_IDEA_LEN = 500;
   const MAX_TOPIC_LEN = 120;
-  const TOP_FORMULA_MIN_POSTS = 3;
-  const TOP_FORMULA_CHANGE_COOLDOWN_MS = 6 * HOUR_MS;
-  const TOP_FORMULA_TTL_MS = 24 * HOUR_MS;
-  const TOP_FORMULA_VERSION = 2;
 
   function normalizePersona(raw) {
     return String(raw || '').replace(/\r\n?/g, '\n').trim().slice(0, MAX_PERSONA_LEN);
@@ -462,10 +457,10 @@
     const introZh = voice
       ? (isFreeWrite
         ? `你是 X（Twitter）创作者的写作副驾。请围绕下面创作者给出的核心主题，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）近期的真实表达风格与结构节奏，从 3 个明显不同的切入方向，起草 3 条可直接发布到 X 的中文推文候选。`
-        : `你是 X（Twitter）创作者的写作副驾。请结合下面的热点/对标素材，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）近期的真实表达风格与结构节奏，从 3 个明显不同的切入方向，帮创作者起草 3 条可直接发布到 X 的中文短帖候选。`)
+        : `你是 X（Twitter）创作者的写作副驾。请结合下面的热点素材，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）近期的真实表达风格与结构节奏，从 3 个明显不同的切入方向，帮创作者起草 3 条可直接发布到 X 的中文短帖候选。`)
       : (isFreeWrite
         ? '你是 X（Twitter）创作者的写作副驾。请围绕下面创作者给出的核心主题，严格贴合这位创作者自己的历史爆款口吻与长度，从 3 个明显不同的切入方向，帮 ta 起草 3 条可直接发布到 X 的中文短帖候选。'
-        : '你是 X（Twitter）创作者的写作副驾。请结合下面的热点/对标素材，严格贴合这位创作者自己的历史爆款口吻与长度，从 3 个明显不同的切入方向，帮 ta 起草 3 条可直接发布到 X 的中文短帖候选。');
+        : '你是 X（Twitter）创作者的写作副驾。请结合下面的热点素材，严格贴合这位创作者自己的历史爆款口吻与长度，从 3 个明显不同的切入方向，帮 ta 起草 3 条可直接发布到 X 的中文短帖候选。');
 
     const contentSectionZh = isFreeWrite
       ? [
@@ -618,25 +613,12 @@
 
   function ensureCopilotState(acct) {
     if (!acct.copilot || typeof acct.copilot !== 'object') {
-      acct.copilot = { peekDay: '', peekCount: 0, lastPeekAt: 0, mutedUntil: 0, seenIds: [], adopted: [] };
+      acct.copilot = { peekDay: '', peekCount: 0, lastPeekAt: 0, seenIds: [], adopted: [] };
     }
     const c = acct.copilot;
     if (!Array.isArray(c.seenIds)) c.seenIds = [];
     if (!Array.isArray(c.adopted)) c.adopted = [];
     return c;
-  }
-
-  function calcSnoozeUntil(kind, now, tz) {
-    const ts = Number.isFinite(now) ? now : Date.now();
-    if (kind === '2h') return ts + 2 * HOUR_MS;
-    const T = TZ();
-    const nextMidnight = tz && T && typeof T.nextMidnightMs === 'function'
-      ? T.nextMidnightMs(ts, tz)
-      : (() => {
-        const d = new Date(ts);
-        return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime();
-      })();
-    return Math.max(nextMidnight, ts + 4 * HOUR_MS);
   }
 
   /** 判断是否触发克制型“探头递稿”，命中则返回推荐的热点帖 */
@@ -645,13 +627,11 @@
     const acct = o.acct;
     const settings = o.settings || {};
     const now = Number.isFinite(o.now) ? o.now : Date.now();
-    if (!acct || settings.copilotAutoPeek === false) return null;
+    if (!acct || settings.copilotAutoPeek !== true) return null; // 只有用户明确开启才弹
 
-    const freq = settings.copilotPeekFreq === 'low' ? 'low' : 'normal';
-    const prof = PEEK_PROFILES[freq];
+    const prof = PEEK_PROFILES.normal;
 
     const cp = ensureCopilotState(acct);
-    if (cp.mutedUntil && now < cp.mutedUntil) return null;
     if (cp.lastPeekAt && now - cp.lastPeekAt < prof.cooldownMs) return null;
 
     const day = todayKey(now, resolveOptTz(o));
@@ -680,183 +660,6 @@
       if (cp.seenIds.length > 100) cp.seenIds = cp.seenIds.slice(-100);
     }
     return cp;
-  }
-
-  function buildStyleCardPrompt(bm, samplePack, lang) {
-    const isEn = lang === 'en';
-    const handle = String((bm && bm.handle) || (samplePack && samplePack.handle) || '').replace(/^@+/, '');
-    const name = String((bm && bm.name) || (samplePack && samplePack.name) || handle);
-    const samples = Array.isArray(samplePack && samplePack.samples) ? samplePack.samples : [];
-    const sampleStr = samples.map((s, i) => `[${i + 1}]\n${String(s.text || '')}`).join('\n\n');
-    if (isEn) {
-      return [
-        `Analyze the writing style of X creator @${handle} (${name}) from their real posts below and distill an actionable 3-line Style Card for drafting posts in their voice.`,
-        '',
-        '[Recent Posts]',
-        sampleStr,
-        '',
-        '[Output Format]',
-        'Output ONLY 3 concise lines (no markdown fences, no title, no extra commentary), total 120-320 characters:',
-        'Opening: <how they hook readers in line 1>',
-        'Pacing: <paragraph structure, line breaks, and info density>',
-        'Tone: <voice attitude, typical vocabulary, and punctuation habits>',
-      ].join('\n');
-    }
-    return [
-      `请基于下面 X 创作者 @${handle}（${name}）的真实推文样本，提炼一张可直接用于指导 AI 模仿写作的「3 行风格卡」。`,
-      '',
-      '【近期真实推文样本】',
-      sampleStr,
-      '',
-      '【输出格式要求】',
-      '只输出 3 行精炼要点（不要加代码块、不要标题和客套开场），总字数控制在 90–220 字：',
-      '开场：<首句通常如何破题或抓注意力>',
-      '节奏：<段落拆分、空行呼吸感、编号清单或信息密度特征>',
-      '语气：<人设视角、常用表达习惯与标点克制程度>',
-    ].join('\n');
-  }
-
-  function parseStyleCardResponse(rawText) {
-    let text = String(rawText || '').trim();
-    if (!text) return '';
-    const fenced = text.match(/```(?:[\w-]+)?\s*([\s\S]*?)```/);
-    if (fenced && fenced[1]) text = fenced[1].trim();
-    const lines = text
-      .replace(/\r\n?/g, '\n')
-      .split('\n')
-      .map((l) => l.replace(/^\s*[-*•\d.)]+\s*/, '').trim())
-      .filter(Boolean);
-    const startIdx = lines.findIndex((l) => /^(?:开场|节奏|语气|Opening|Pacing|Tone)\s*[:：]/i.test(l));
-    const picked = (startIdx >= 0 ? lines.slice(startIdx) : lines).slice(0, 6);
-    return picked.join('\n').trim().slice(0, 800);
-  }
-
-  /** 组装单条推文的 AI 爆款拆解 Prompt（输出 HOOK / WHY / FORMULA / REUSE 四段结构） */
-  function buildBreakdownPrompt(opts) {
-    const o = opts || {};
-    const src = o.sourceTweet || {};
-    const ins = o.insight || {};
-    const isEn = String(o.lang || 'zh').toLowerCase().startsWith('en');
-    const author = String(src.authorHandle || '').replace(/^@+/, '').trim();
-    const authorLabel = author ? `@${author}` : (isEn ? 'Author' : '作者');
-    const body = pickSourceText(src, isEn ? 'en' : 'zh').trim().slice(0, 1400);
-
-    const views = Number.isFinite(Number(ins.views)) ? Number(ins.views) : (Number(src.views) || 0);
-    const likes = Number.isFinite(Number(ins.likes)) ? Number(ins.likes) : (Number(src.likes) || 0);
-    const retweets = Number.isFinite(Number(ins.retweets)) ? Number(ins.retweets) : (Number(src.retweets) || 0);
-    const replies = Number.isFinite(Number(ins.replies)) ? Number(ins.replies) : (Number(src.replies) || 0);
-    const bookmarks = Number.isFinite(Number(ins.bookmarks)) ? Number(ins.bookmarks) : (Number(src.bookmarks) || 0);
-    const velLabel = ins.velocityLabel || '-';
-    const scoreStr = ins.score != null ? `${ins.score}/100` : '-';
-    const engPct = Number.isFinite(Number(ins.engRate)) ? `${(ins.engRate * 100).toFixed(1)}%` : '-';
-
-    if (isEn) {
-      return [
-        'Dissect why this X post performs the way it does, strictly for an X creator who wants actionable takeaways.',
-        '',
-        `[Author] ${authorLabel}`,
-        `[Live Metrics] Views: ${views} | Velocity: ${velLabel} | Viral Score: ${scoreStr} | Engagement: ${engPct} | Likes: ${likes} | Reposts: ${retweets} | Replies: ${replies} | Bookmarks: ${bookmarks}${ins.attribution ? ` | Signal: ${ins.attribution}` : ''}`,
-        `[Post Text]\n${body || '(No text extracted)'}`,
-        '',
-        '[Output Format]',
-        'Output ONLY these 4 tagged blocks in English (no markdown fences, no intro/outro, crisp 1-2 sentences each):',
-        '[HOOK] How the opening line stops the scroll.',
-        '[WHY] Core psychological trigger, value gap, or sharing motive behind its spread.',
-        '[FORMULA] Repeatable post structure and pacing pattern.',
-        '[REUSE] A crisp 1-2 sentence reusable angle explaining how another creator can apply this formula to their own topic (do NOT write a fabricated example tweet).',
-      ].join('\n');
-    }
-
-    return [
-      '请从 X 创作者视角拆解下面这条推文的传播结构，提炼直接可落地的爆款经验（不要客套和空话）。',
-      '',
-      `【作者】${authorLabel}`,
-      `【实时数据】曝光 ${views} | 流速 ${velLabel} | 爆款势能 ${scoreStr} | 互动率 ${engPct} | 点赞 ${likes} | 转发 ${retweets} | 回复 ${replies} | 收藏 ${bookmarks}${ins.attribution ? ` | 数据特征：${ins.attribution}` : ''}`,
-      `【推文正文】\n${body || '（暂无正文）'}`,
-      '',
-      '【输出格式要求】',
-      '严格只输出以下 4 个带标签的段落，每段 1-2 句，精炼直给，不要代码块和多余开场白：',
-      '[HOOK] 开头第一句是怎么在信息流里截停注意力的',
-      '[WHY] 为什么能跑出当前数据（核心情绪、信息差或转发/收藏动因）',
-      '[FORMULA] 可复用的行文结构与节奏公式',
-      '[REUSE] 给创作者的复用切入方向（1-2句，说明换成自己领域或产品时怎么套用这套结构，不要替作者编造虚假案例或成品推文）',
-    ].join('\n');
-  }
-
-  /** 解析爆款拆解返回文本为 { hook, why, formula, reuse, raw } */
-  function parseBreakdownResponse(rawText) {
-    let text = String(rawText || '').trim();
-    if (!text) return { hook: '', why: '', formula: '', reuse: '', raw: '' };
-    const fenced = text.match(/```(?:[\w-]+)?\s*([\s\S]*?)```/);
-    if (fenced && fenced[1]) text = fenced[1].trim();
-    text = text.replace(/\r\n?/g, '\n').trim();
-
-    const sections = { hook: '', why: '', formula: '', reuse: '' };
-    const tagRe = /(?:^|\n)\s*(?:\*\*|__)?\s*(?:\[(HOOK|WHY|FORMULA|REUSE)\]|(开头钩子|钩子|为什么能爆|爆点归因|爆款原因|结构公式|节奏公式|可复用切入|写稿思路|复用思路|Opening\s*Hook|Hook|Why\s*It\s*Works|Formula|Reusable\s*Angle))\s*(?:\*\*|__)?\s*[:：]?\s*/gi;
-
-    const matches = [];
-    let m;
-    while ((m = tagRe.exec(text)) !== null) {
-      const rawTag = String(m[1] || m[2] || '').toUpperCase();
-      let key = '';
-      if (rawTag === 'HOOK' || /钩子|HOOK/.test(rawTag)) key = 'hook';
-      else if (rawTag === 'WHY' || /为什么|爆点|爆款原因|WHY/.test(rawTag)) key = 'why';
-      else if (rawTag === 'FORMULA' || /结构|节奏|FORMULA/.test(rawTag)) key = 'formula';
-      else if (rawTag === 'REUSE' || /复用|写稿|REUSABLE/.test(rawTag)) key = 'reuse';
-      if (key) {
-        matches.push({ key, start: m.index, contentStart: m.index + m[0].length });
-      }
-    }
-
-    for (let i = 0; i < matches.length; i++) {
-      const cur = matches[i];
-      const next = matches[i + 1];
-      const val = text
-        .slice(cur.contentStart, next ? next.start : text.length)
-        .replace(/^\s*[:：\-]+\s*/, '')
-        .trim();
-      if (val && !sections[cur.key]) sections[cur.key] = val;
-    }
-
-    if (!sections.hook && !sections.why && !sections.formula && !sections.reuse) {
-      sections.why = text;
-    }
-    return {
-      hook: sections.hook,
-      why: sections.why,
-      formula: sections.formula,
-      reuse: sections.reuse,
-      raw: text,
-    };
-  }
-
-  /** 将 AI 爆款拆解结果组装为可直接填入「创作思路方向」的多维写稿配方 */
-  function buildBreakdownIdeaSeed(bd, lang) {
-    if (!bd || typeof bd !== 'object') return '';
-    const isEn = String(lang || 'zh').toLowerCase().startsWith('en');
-    const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-    const formula = clean(bd.formula);
-    const hook = clean(bd.hook);
-    const why = clean(bd.why);
-    const reuse = clean(bd.reuse);
-
-    const lines = isEn
-      ? [
-          formula ? `- Formula: ${formula}` : '',
-          hook ? `- Hook: ${hook}` : '',
-          why ? `- Why it works: ${why}` : '',
-          reuse ? `- Angle: ${reuse}` : '',
-        ].filter(Boolean)
-      : [
-          formula ? `- 结构公式：${formula}` : '',
-          hook ? `- 开头钩子：${hook}` : '',
-          why ? `- 爆点归因：${why}` : '',
-          reuse ? `- 切入建议：${reuse}` : '',
-        ].filter(Boolean);
-
-    if (!lines.length) return normalizeIdea(bd.raw || '');
-    const header = isEn ? 'Follow this viral formula:' : '按这条爆款套路来写：';
-    return normalizeIdea([header, ...lines].join('\n'));
   }
 
   function buildDraftCacheKey(opts) {
@@ -891,44 +694,6 @@
     cp.adopted.unshift(entry);
     if (cp.adopted.length > 50) cp.adopted = cp.adopted.slice(0, 50);
     return entry;
-  }
-
-  /** 汇总每个对标分身的发文战绩（使用篇数、已回流数、平均曝光与相对本人均值的提升幅度） */
-  function summarizeVoicePerformance(acct) {
-    const posts = Array.isArray(acct && acct.posts) ? acct.posts : [];
-    const ownPosts = posts.filter((p) => p && p.kind !== 'reply' && Number(p.impressions) > 0);
-    const baselineAvg = ownPosts.length
-      ? ownPosts.reduce((sum, p) => sum + (Number(p.impressions) || 0), 0) / ownPosts.length
-      : 0;
-
-    const adopted = acct && acct.copilot && Array.isArray(acct.copilot.adopted)
-      ? acct.copilot.adopted
-      : [];
-    const map = {};
-    for (const item of adopted) {
-      if (!item || !item.voiceHandle) continue;
-      const h = String(item.voiceHandle).replace(/^@+/, '').trim();
-      const key = h.toLowerCase();
-      if (!key) continue;
-      if (!map[key]) {
-        map[key] = { handle: h, count: 0, matchedCount: 0, totalImpressions: 0, avgImpressions: 0, liftPct: null };
-      }
-      const rec = map[key];
-      rec.count++;
-      if (item.matchedPostId || (item.impressions != null && Number.isFinite(Number(item.impressions)))) {
-        rec.matchedCount++;
-        rec.totalImpressions += Math.max(0, Number(item.impressions) || 0);
-      }
-    }
-    for (const key of Object.keys(map)) {
-      const rec = map[key];
-      rec.avgImpressions = rec.matchedCount > 0 ? Math.round(rec.totalImpressions / rec.matchedCount) : 0;
-      rec.liftPct = baselineAvg > 0 && rec.matchedCount > 0 && rec.avgImpressions > 0
-        ? Math.round(((rec.avgImpressions - baselineAvg) / baselineAvg) * 100)
-        : null;
-      delete rec.totalImpressions;
-    }
-    return map;
   }
 
   /** 将塞进发帖框并实际发出后的草稿与 contentPageQuery 同步到的真实曝光做回流关联 */
@@ -976,7 +741,7 @@
 
   function isHeaderActionButton(btn, userCol) {
     if (!btn) return false;
-    if (btn.hasAttribute && btn.hasAttribute('data-xguru-write-btn')) return false;
+    if (btn.hasAttribute && btn.hasAttribute('data-xdata-write-btn')) return false;
     if (userCol && userCol.contains && userCol.contains(btn)) return false;
     const tag = String(btn.tagName || '').toUpperCase();
     const role = btn.getAttribute && btn.getAttribute('role');
@@ -1082,7 +847,7 @@
       for (const el of tweetContainer.querySelectorAll('div, span, p')) {
         if (headerRow && headerRow.contains && headerRow.contains(el)) continue;
         if (isInsideQuotedCard(el, tweetContainer)) continue;
-        if (el.closest && (el.closest('[data-testid="tweetText"]') || el.closest('[role="group"]') || el.closest('[data-xguru-write-btn]'))) continue;
+        if (el.closest && (el.closest('[data-testid="tweetText"]') || el.closest('[role="group"]') || el.closest('[data-xdata-write-btn]'))) continue;
         if (el.querySelector && el.querySelector('[data-testid="tweetText"], [data-testid="card.wrapper"], time, [role="group"]')) continue;
         const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
         if (!txt || txt.length > 160) continue;
@@ -1424,8 +1189,8 @@
     );
     if (!candidates.length) {
       candidates = [...scope.querySelectorAll('button, [role="button"]')].filter((b) => {
-        if (b.hasAttribute && (b.hasAttribute('data-xguru-write-btn') || b.hasAttribute('data-xguru-inline-reply-btn'))) return false;
-        if (b.closest && (b.closest('[role="dialog"]') || b.closest('article') || b.closest('[data-xguru-write-btn]'))) return false;
+        if (b.hasAttribute && (b.hasAttribute('data-xdata-write-btn') || b.hasAttribute('data-xdata-inline-reply-btn'))) return false;
+        if (b.closest && (b.closest('[role="dialog"]') || b.closest('article') || b.closest('[data-xdata-write-btn]'))) return false;
         const txt = String(b.textContent || '').replace(/\s+/g, ' ').trim();
         return /^(?:回复|Reply)$/i.test(txt);
       });
@@ -1509,7 +1274,7 @@
         const picked = [];
         for (const ln of tweetContainer.querySelectorAll('[lang]')) {
           if (headerRow && headerRow.contains && headerRow.contains(ln)) continue;
-          if (ln.closest && (ln.closest('[role="group"]') || ln.closest('[data-xguru-write-btn]'))) continue;
+          if (ln.closest && (ln.closest('[role="group"]') || ln.closest('[data-xdata-write-btn]'))) continue;
           if (isInsideQuotedCard(ln, tweetContainer)) continue;
           if (picked.some((p) => p.contains && p.contains(ln))) continue;
           const t = String(ln.innerText || ln.textContent || '').trim();
@@ -1530,12 +1295,6 @@
     let cached = null;
     if (acct && acct.radar && Array.isArray(acct.radar.items)) {
       cached = acct.radar.items.find((x) => String(x.id) === linkInfo.id) || null;
-    }
-    if (!cached && acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) {
-      for (const bm of acct.benchmarks.list) {
-        const hit = bm && Array.isArray(bm.posts) && bm.posts.find((p) => String(p.id) === linkInfo.id);
-        if (hit) { cached = hit; break; }
-      }
     }
 
     return {
@@ -1777,23 +1536,6 @@
           };
         }
       }
-      if (acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) {
-        for (const bm of acct.benchmarks.list) {
-          const hit = bm && Array.isArray(bm.posts) && bm.posts.find((p) => p && String(p.id) === k);
-          if (hit && (hit.text || hit.translatedText)) {
-            return {
-              id: k,
-              authorHandle: bm.handle || '',
-              authorName: bm.name || bm.handle || '',
-              text: String(hit.text || '').trim(),
-              translatedText: String(hit.translatedText || ''),
-              translatedLang: String(hit.translatedLang || ''),
-              inReplyToStatusId: '',
-              conversationId: '',
-            };
-          }
-        }
-      }
       return null;
     };
 
@@ -1896,179 +1638,6 @@
     }));
   }
 
-  function topFormulaSliceKey(opts) {
-    const o = opts || {};
-    const kind = o.kind === 'article' ? 'article' : 'post';
-    const rangeDays = Number(o.rangeDays) === 7 ? 7 : 30;
-    const sortBy = o.sortBy === 'engagementRate' ? 'engagementRate' : 'impressions';
-    const lang = String(o.lang || 'zh').toLowerCase().startsWith('en') ? 'en' : 'zh';
-    return `${kind}:${rangeDays}:${sortBy}:${lang}`;
-  }
-
-  function topPostsSignature(posts) {
-    if (!Array.isArray(posts) || !posts.length) return '';
-    return posts.slice(0, 5).map((p) => String((p && p.id) || '').trim()).filter(Boolean).join(',');
-  }
-
-  function shouldRefreshTopFormula(opts) {
-    const o = opts || {};
-    const count = Number(o.topCount) || 0;
-    if (count < TOP_FORMULA_MIN_POSTS) return { refresh: false, reason: 'too_few' };
-    if (o.force) return { refresh: true, reason: 'manual' };
-    const entry = o.entry && typeof o.entry === 'object' ? o.entry : null;
-    if (!entry || !Array.isArray(entry.bullets) || !entry.bullets.length) {
-      return { refresh: true, reason: 'missing' };
-    }
-    if (Number(entry.v) !== TOP_FORMULA_VERSION || !Array.isArray(entry.topics) || !entry.topics.length) {
-      return { refresh: true, reason: 'upgrade' };
-    }
-    const now = Number.isFinite(o.now) ? o.now : Date.now();
-    const age = now - (Number(entry.updatedAt) || 0);
-    if (age >= TOP_FORMULA_TTL_MS) return { refresh: true, reason: 'expired' };
-    const sig = String(o.topSig || '');
-    if (sig && sig !== String(entry.topSig || '') && age >= TOP_FORMULA_CHANGE_COOLDOWN_MS) {
-      return { refresh: true, reason: 'top_changed' };
-    }
-    return { refresh: false, reason: 'fresh' };
-  }
-
-  function fmtCompactNum(n, isEn) {
-    const num = Number(n) || 0;
-    if (num >= 10000) return isEn ? `${(num / 1000).toFixed(1)}K` : `${(num / 10000).toFixed(1)}万`;
-    if (isEn && num >= 1000) return `${(num / 1000).toFixed(1)}K`;
-    return String(Math.round(num));
-  }
-
-  function fmtHourHHMM(ms, tz) {
-    if (!Number.isFinite(ms) || ms <= 0) return '';
-    const T = TZ();
-    if (tz && T && typeof T.fmtHM === 'function') return T.fmtHM(ms, tz);
-    const d = new Date(ms);
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  }
-
-  function buildTopFormulaPrompt(opts) {
-    const o = opts || {};
-    const tz = o.tz || null;
-    const isEn = String(o.lang || 'zh').toLowerCase().startsWith('en');
-    const isArticle = o.kind === 'article';
-    const rangeDays = Number(o.rangeDays) === 7 ? 7 : 30;
-    const sortBy = o.sortBy === 'engagementRate' ? 'engagementRate' : 'impressions';
-    const top = Array.isArray(o.topPosts) ? o.topPosts.slice(0, 5) : [];
-    const statsFacts = Array.isArray(o.statsFacts) ? o.statsFacts.filter(Boolean) : [];
-
-    const postLines = top.map((p, idx) => {
-      const imp = fmtCompactNum(p && p.impressions, isEn);
-      const ratePct = ((Number(p && p.rate) || 0) * 100).toFixed(1);
-      const saves = Number(p && p.bookmarks) || 0;
-      const media = (p && p.media) || 'none';
-      const hhmm = fmtHourHHMM(Number(p && p.createdAt), tz);
-      const body = String((p && (p.fullText || p.text || p.title)) || '').replace(/\s+/g, ' ').trim().slice(0, 280);
-      if (isEn) {
-        return `[${idx + 1}] Views ${imp} | Eng ${ratePct}%${saves ? ` | Saves ${saves}` : ''}${media !== 'none' ? ` | Media: ${media}` : ''}${hhmm ? ` | Time: ${hhmm}` : ''}\n${body || '(no text)'}`;
-      }
-      const mediaZh = media === 'video' ? '视频' : media === 'image' ? '图片' : '纯文字';
-      return `[${idx + 1}] 曝光 ${imp} | 互动率 ${ratePct}%${saves ? ` | 收藏 ${saves}` : ''} | 形式 ${mediaZh}${hhmm ? ` | 发布 ${hhmm}` : ''}\n${body || '（无文字）'}`;
-    }).join('\n\n');
-
-    const factsText = statsFacts.length
-      ? statsFacts.join(' · ')
-      : (isEn ? '(none)' : '（暂无）');
-
-    if (isEn) {
-      const sliceLabel = `${isArticle ? 'Articles' : 'Posts'}, last ${rangeDays}d, sorted by ${sortBy === 'engagementRate' ? 'engagement rate' : 'views'}`;
-      return [
-        `Distill the shared viral formula behind this X creator's top ${top.length} ${sliceLabel}, AND propose 3 concrete upcoming post topics tailored to what already resonates with their audience.`,
-        'Focus on concrete copy hooks, topic angles, post structure, media/length, and timing—write like a sharp strategist, no fluff.',
-        '',
-        `[Quantitative Baseline] ${factsText}`,
-        '',
-        '[Top Posts]',
-        postLines,
-        '',
-        '[Output Format]',
-        'Output ONLY these two tagged sections (no intro, no conclusion, no markdown fences, avoid buzzwords and em-dashes):',
-        '[FORMULA]',
-        '- Hook & Topic: <what opening pattern or subject makes readers stop, <=110 chars>',
-        '- Structure & Angle: <how value, contrast, or takeaways are delivered, <=110 chars>',
-        '- Execution Signal: <specific actionable pattern from media, saves, or posting window, <=110 chars>',
-        '[TOPICS]',
-        '- <Concrete next topic 1 ready to draft, 28-75 chars>',
-        '- <Concrete next topic 2 ready to draft, 28-75 chars>',
-        '- <Concrete next topic 3 ready to draft, 28-75 chars>',
-      ].join('\n');
-    }
-
-    const sliceLabelZh = `${isArticle ? '文章' : '短帖'} · 近 ${rangeDays} 天 · 按${sortBy === 'engagementRate' ? '互动率' : '曝光'}排序`;
-    return [
-      `请以资深 X 增长拆解顾问视角，提炼这 ${top.length} 条高表现内容（${sliceLabelZh}）真正跑出来的共性「爆款公式」，并顺带给出 3 个近期最值得写的新选题方向。`,
-      '公式看真实标题/开头钩子、选题切入、行文结构、配图/时长与发布窗口；选题要贴合该账号已验证的受众胃口、拿到就能直接写，不要客套或编造虚假战绩。',
-      '',
-      `【客观统计特征】${factsText}`,
-      '',
-      '【Top 爆款样本】',
-      postLines,
-      '',
-      '【输出格式要求】',
-      '严格只输出以下两段（不要代码块、不要前后总结，禁止使用“——”和“不是……而是……”句式）：',
-      '[FORMULA]',
-      '- 开头/选题：<首句怎么截停注意力或抓哪类信息差，不超过 42 字>',
-      '- 结构/表达：<怎么展开实操细节、对比或清单促成互动/收藏，不超过 42 字>',
-      '- 动作建议：<结合配图、字数或发布时段给出一条下次可直接照做的规律，不超过 42 字>',
-      '[TOPICS]',
-      '- <近期可写选题 1：具体到能直接填入“创作选题”开写，10–26 字>',
-      '- <近期可写选题 2：具体到能直接填入“创作选题”开写，10–26 字>',
-      '- <近期可写选题 3：具体到能直接填入“创作选题”开写，10–26 字>',
-    ].join('\n');
-  }
-
-  function cleanFormulaLine(line) {
-    return String(line || '')
-      .replace(/^(?:[-*•]+|\d+[.)、])\s*/, '')
-      .replace(/\*\*([^*]+)\*\*/g, '$1')
-      .trim();
-  }
-
-  function parseTopFormulaResponse(rawText) {
-    let text = String(rawText || '').trim();
-    if (!text) return null;
-    const fenced = text.match(/```(?:[\w-]+)?\s*([\s\S]*?)```/);
-    if (fenced && fenced[1]) text = fenced[1].trim();
-    const lines = text.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter((l) => l && !/^```/.test(l));
-
-    const bullets = [];
-    const topics = [];
-    let section = 'none';
-    const formulaHdrRe = /^(?:\[?\s*FORMULA\s*\]?|【?\s*(?:爆款公式|公式提炼|爆款公式解读)\s*】?)\s*[:：]?$/i;
-    const topicHdrRe = /^(?:\[?\s*TOPICS?\s*\]?|【?\s*(?:近期建议选题|建议选题|推荐选题|选题方向|近期可写选题|Next\s+topic\s+ideas|Recommended\s+Topics?)\s*】?)\s*[:：]?$/i;
-
-    for (const raw of lines) {
-      const bare = raw.replace(/\*\*/g, '').trim();
-      if (formulaHdrRe.test(bare)) {
-        section = 'formula';
-        continue;
-      }
-      if (topicHdrRe.test(bare)) {
-        section = 'topics';
-        continue;
-      }
-      const cleaned = cleanFormulaLine(raw);
-      if (cleaned.length < 4 || /^(?:输出|Output)[:：]?$/i.test(cleaned)) continue;
-      if (section === 'topics') {
-        const cleanTopic = cleaned.replace(/^["'“「【]+|["'”」】]+$/g, '').trim().slice(0, 80);
-        if (cleanTopic) topics.push(cleanTopic);
-      } else {
-        if (cleaned.length >= 6) bullets.push(cleaned.slice(0, 160));
-      }
-    }
-
-    if (!bullets.length && !topics.length) return null;
-    const finalBullets = bullets.slice(0, 3);
-    const finalTopics = topics.slice(0, 3);
-    if (!finalBullets.length) return null;
-    return { bullets: finalBullets, topics: finalTopics, text: finalBullets.join('\n') };
-  }
-
   const api = {
     TEMPLATES,
     REPLY_TEMPLATES,
@@ -2076,10 +1645,6 @@
     MAX_PERSONA_LEN,
     MAX_IDEA_LEN,
     MAX_TOPIC_LEN,
-    TOP_FORMULA_MIN_POSTS,
-    TOP_FORMULA_CHANGE_COOLDOWN_MS,
-    TOP_FORMULA_TTL_MS,
-    TOP_FORMULA_VERSION,
     normalizePersona,
     normalizeIdea,
     normalizeTopic,
@@ -2099,26 +1664,14 @@
     extractDna,
     buildVoiceContextLines,
     buildDraftPrompt,
-    buildStyleCardPrompt,
-    parseStyleCardResponse,
-    buildBreakdownPrompt,
-    parseBreakdownResponse,
-    buildBreakdownIdeaSeed,
     buildDraftCacheKey,
     parseDraftResponse,
-    topFormulaSliceKey,
-    topPostsSignature,
-    shouldRefreshTopFormula,
-    buildTopFormulaPrompt,
-    parseTopFormulaResponse,
     PEEK_PROFILES,
     ensureCopilotState,
-    calcSnoozeUntil,
     shouldAutoPeek,
     markPeekShown,
     recordAdoptedDraft,
     reconcileAdopted,
-    summarizeVoicePerformance,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { copilot: api });

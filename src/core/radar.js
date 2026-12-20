@@ -2,7 +2,7 @@
  * 个人圈层 24h 热点雷达：
  * 1. 从 X 时间线 / 探索 / 搜索 GraphQL 响应中提取推文（在 entry 层提前剔除广告）；
  * 2. 按曝光流速与综合互动指标打分，维持 24 小时滚动热帖池；
- * 3. 与当前创作者历史高表现内容做主题匹配，并从被动观测中发现潜在对标博主。
+ * 3. 与当前创作者历史高表现内容做主题匹配。
  */
 (function (root) {
   'use strict';
@@ -629,65 +629,6 @@
     };
   }
 
-  /** 从时间线被动观测中筛选“同频高爆款博主”作为候选对标推荐 */
-  function discoverCandidates(tweets, benchmarks, myHandle, prevCandidates, dismissed, now) {
-    const ts = Number.isFinite(now) ? now : Date.now();
-    const selfLower = String(myHandle || '').toLowerCase();
-    const bmSet = new Set(
-      (Array.isArray(benchmarks) ? benchmarks : [])
-        .map((b) => String(b && b.handle || '').toLowerCase())
-        .filter(Boolean)
-    );
-    const dismissedSet = new Set(
-      (Array.isArray(dismissed) ? dismissed : [])
-        .map((h) => String(h || '').toLowerCase())
-        .filter(Boolean)
-    );
-    const byHandle = new Map();
-
-    for (const c of Array.isArray(prevCandidates) ? prevCandidates : []) {
-      if (!c || !c.handle) continue;
-      const key = c.handle.toLowerCase();
-      if (key === selfLower || bmSet.has(key) || dismissedSet.has(key)) continue;
-      if (c.updatedAt && ts - c.updatedAt > 7 * DAY_MS) continue;
-      byHandle.set(key, Object.assign({}, c));
-    }
-
-    for (const t of Array.isArray(tweets) ? tweets : []) {
-      if (!t || t.isRetweet || t.isReply || !t.authorHandle) continue;
-      const key = t.authorHandle.toLowerCase();
-      if (key === selfLower || bmSet.has(key) || dismissedSet.has(key)) continue;
-      const sc = scoreTweet(t, ts);
-      if (sc.velocity < 1000 && (t.views || 0) < 10000) continue;
-
-      const cur = byHandle.get(key) || {
-        handle: t.authorHandle,
-        name: t.authorName || t.authorHandle,
-        avatar: t.authorAvatar || '',
-        userId: t.authorUserId || '',
-        maxViews: 0,
-        maxVelocity: 0,
-        hitIds: [],
-        updatedAt: ts,
-      };
-      if (t.authorName) cur.name = t.authorName;
-      if (t.authorAvatar) cur.avatar = t.authorAvatar;
-      if (t.authorUserId) cur.userId = t.authorUserId;
-      cur.maxViews = Math.max(cur.maxViews || 0, t.views || 0);
-      cur.maxVelocity = Math.max(cur.maxVelocity || 0, Math.round(sc.velocity));
-      cur.hitIds = Array.isArray(cur.hitIds) ? cur.hitIds : [];
-      if (!cur.hitIds.includes(t.id)) cur.hitIds.push(t.id);
-      if (cur.hitIds.length > 10) cur.hitIds = cur.hitIds.slice(-10);
-      cur.hits = cur.hitIds.length;
-      cur.updatedAt = ts;
-      byHandle.set(key, cur);
-    }
-
-    return [...byHandle.values()]
-      .sort((a, b) => (b.hits || 1) - (a.hits || 1) || (b.maxVelocity || 0) - (a.maxVelocity || 0))
-      .slice(0, CANDIDATE_MAX);
-  }
-
   const api = {
     RADAR_WINDOW_MS,
     RADAR_MAX_ITEMS,
@@ -707,7 +648,6 @@
     extractCreatorProfile,
     matchRelevance,
     mergeRadar,
-    discoverCandidates,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { radar: api });

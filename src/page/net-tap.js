@@ -5,8 +5,8 @@
  */
 (() => {
   'use strict';
-  if (window.__xguruNetTap) return;
-  window.__xguruNetTap = true;
+  if (window.__xdataNetTap) return;
+  window.__xdataNetTap = true;
 
   const ALLOWED_X_HOSTS = new Set(['x.com', 'twitter.com', 'api.x.com', 'api.twitter.com', 'www.x.com', 'mobile.x.com']);
   const GQL_PATH_RE = /(?:^|\/i\/api)\/graphql\/[^/]+\/([A-Za-z0-9_]+)(?:\/|$)/;
@@ -34,27 +34,25 @@
   const OCR_PATH = /^\/i\/jf\/creators\/original_content_rewards/;
   const OCR_JFAPI = /\/i\/jfapi\/creators\/original_content_rewards\b/;
   const OCR_API = /\/i\/(api|jf|jfapi)\//;
-  const TAG = 'xguru:capture';
-  const READY_MSG = 'xguru:ready';
-  const TAP_READY_MSG = 'xguru:tap-ready';
-  const ROUTE_MSG = 'xguru:route';
-  const GQL_SEEN_MSG = 'xguru:gql-seen';
-  const SYNC_REQ = 'xguru:sync-req';
-  const SYNC_DONE = 'xguru:sync-done';
-  const FETCH_ARTICLES_REQ = 'xguru:fetch-articles';
-  const FETCH_ARTICLES_DONE = 'xguru:fetch-articles-done';
-  const TIMELINE_CAPTURE_MSG = 'xguru:timeline-capture';
-  const RADAR_SYNC_REQ = 'xguru:radar-sync-req';
-  const RADAR_SYNC_DONE = 'xguru:radar-sync-done';
-  const BM_FETCH_REQ = 'xguru:bm-fetch-req';
-  const BM_FETCH_DONE = 'xguru:bm-fetch-done';
-  const TWEET_CTX_CAPTURE_MSG = 'xguru:tweet-ctx-capture';
-  const TWEET_CTX_REQ = 'xguru:tweet-ctx-req';
-  const TWEET_CTX_DONE = 'xguru:tweet-ctx-done';
-  const RG_FETCH_REQ = 'xguru:reply-guard-fetch-req';
-  const RG_FETCH_DONE = 'xguru:reply-guard-fetch-done';
-  const RG_SEND_REQ = 'xguru:reply-guard-send-req';
-  const RG_SEND_DONE = 'xguru:reply-guard-send-done';
+  const TAG = 'xdata:capture';
+  const READY_MSG = 'xdata:ready';
+  const TAP_READY_MSG = 'xdata:tap-ready';
+  const ROUTE_MSG = 'xdata:route';
+  const GQL_SEEN_MSG = 'xdata:gql-seen';
+  const SYNC_REQ = 'xdata:sync-req';
+  const SYNC_DONE = 'xdata:sync-done';
+  const FETCH_ARTICLES_REQ = 'xdata:fetch-articles';
+  const FETCH_ARTICLES_DONE = 'xdata:fetch-articles-done';
+  const TIMELINE_CAPTURE_MSG = 'xdata:timeline-capture';
+  const RADAR_SYNC_REQ = 'xdata:radar-sync-req';
+  const RADAR_SYNC_DONE = 'xdata:radar-sync-done';
+  const TWEET_CTX_CAPTURE_MSG = 'xdata:tweet-ctx-capture';
+  const TWEET_CTX_REQ = 'xdata:tweet-ctx-req';
+  const TWEET_CTX_DONE = 'xdata:tweet-ctx-done';
+  const RG_FETCH_REQ = 'xdata:reply-guard-fetch-req';
+  const RG_FETCH_DONE = 'xdata:reply-guard-fetch-done';
+  const RG_SEND_REQ = 'xdata:reply-guard-send-req';
+  const RG_SEND_DONE = 'xdata:reply-guard-send-done';
   const GROK_ADD_RE = /\/2\/grok\/add_response\.json(?:\?|$)/;
   const NOTIFICATIONS_REST_RE = /\/(?:i\/api\/)?2\/notifications\/[^?]+\.json(?:\?|$)/i;
   const DEFAULT_BEARER = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
@@ -202,33 +200,12 @@
     const gql = extractGqlInfo(s);
     if (gql && gql.opName && gql.opName.toLowerCase() === 'grokaccountjwtquery') {
       const qm = /\/graphql\/([^/]+)\//.exec(s);
-      if (qm && qm[1]) window.__xguruGrokJwtQueryId = qm[1];
+      if (qm && qm[1]) window.__xdataGrokJwtQueryId = qm[1];
     }
     if (!GROK_ADD_RE.test(s)) return;
     const tx = readHeaderValue(rawHeaders, 'x-client-transaction-id');
     if (typeof tx === 'string' && tx.length > 16) {
-      window.__xguruCapturedGrokTxId = tx;
-    }
-  }
-
-  function parseUserByScreenName(rawText) {
-    try {
-      const json = JSON.parse(rawText);
-      const res = json && json.data && json.data.user && json.data.user.result;
-      if (!res || res.__typename === 'UserUnavailable') return null;
-      const legacy = res.legacy || {};
-      const core = res.core || {};
-      const avatar = (res.avatar && (res.avatar.image_url || res.avatar.imageUrl)) ||
-        legacy.profile_image_url_https || legacy.profile_image_url || '';
-      return {
-        userId: String(res.rest_id || res.id || ''),
-        handle: String(legacy.screen_name || core.screen_name || '').trim(),
-        name: String(legacy.name || core.name || '').trim(),
-        avatar: typeof avatar === 'string' && avatar.startsWith('http') ? avatar : '',
-        followers: Number(legacy.followers_count) || 0,
-      };
-    } catch (e) {
-      return null;
+      window.__xdataCapturedGrokTxId = tx;
     }
   }
 
@@ -439,8 +416,8 @@
   }
 
   const origFetch = window.fetch;
-  window.__xguruOrigFetch = origFetch;
-  window.__xguruGetAuth = () => lastAuth;
+  window.__xdataOrigFetch = origFetch;
+  window.__xdataGetAuth = () => lastAuth;
   window.fetch = function (input, init) {
     const p = origFetch.apply(this, arguments);
     try {
@@ -532,10 +509,10 @@
       const tlOp = !op && sUrl ? matchTimelineOp(sUrl) : null;
       const ctxOp = !op && !tlOp && sUrl ? matchContextOp(sUrl) : null;
       if (op) {
-        this.__xguru = { op, url: sUrl, method: mUpper, headers: {}, body: null };
+        this.__xdata = { op, url: sUrl, method: mUpper, headers: {}, body: null };
         this.addEventListener('load', () => {
           try {
-            const tpl = (op === 'accountSettings' || op === 'viewerProfile') ? null : (this.__xguru || null);
+            const tpl = (op === 'accountSettings' || op === 'viewerProfile') ? null : (this.__xdata || null);
             if (this.responseType === '' || this.responseType === 'text') forward(sUrl, this.responseText, tpl, op, 'text');
             else if (this.responseType === 'json') forward(sUrl, JSON.stringify(this.response), tpl, op, 'text');
             else if (this.responseType === 'arraybuffer' && this.response instanceof ArrayBuffer) {
@@ -548,11 +525,11 @@
           }
         });
       } else if (tlOp) {
-        this.__xguru = { op: tlOp, isTimeline: true, url: sUrl, method: mUpper, headers: {}, body: null };
+        this.__xdata = { op: tlOp, isTimeline: true, url: sUrl, method: mUpper, headers: {}, body: null };
         this.addEventListener('load', () => {
           try {
             if (this.status < 200 || this.status >= 300) return;
-            const tpl = SAVE_TIMELINE_TPL_OPS.has(tlOp) ? { url: sUrl, method: mUpper, headers: this.__xguru.headers, body: this.__xguru.body } : null;
+            const tpl = SAVE_TIMELINE_TPL_OPS.has(tlOp) ? { url: sUrl, method: mUpper, headers: this.__xdata.headers, body: this.__xdata.body } : null;
             const rem = this.getResponseHeader && this.getResponseHeader('x-rate-limit-remaining');
             const rst = this.getResponseHeader && this.getResponseHeader('x-rate-limit-reset');
             if (this.responseType === '' || this.responseType === 'text') forwardTimeline(sUrl, this.responseText, tpl, tlOp, rem, rst, false);
@@ -560,17 +537,17 @@
           } catch (e) { /* 忽略 */ }
         });
       } else if (ctxOp) {
-        this.__xguru = { op: ctxOp, isCtx: true, url: sUrl, method: mUpper, headers: {}, body: null };
+        this.__xdata = { op: ctxOp, isCtx: true, url: sUrl, method: mUpper, headers: {}, body: null };
         this.addEventListener('load', () => {
           try {
             if (this.status < 200 || this.status >= 300) return;
-            const tpl = SAVE_CTX_TPL_OPS.has(ctxOp) ? { url: sUrl, method: mUpper, headers: this.__xguru.headers, body: this.__xguru.body } : null;
+            const tpl = SAVE_CTX_TPL_OPS.has(ctxOp) ? { url: sUrl, method: mUpper, headers: this.__xdata.headers, body: this.__xdata.body } : null;
             if (this.responseType === '' || this.responseType === 'text') forwardTweetCtx(sUrl, this.responseText, tpl, ctxOp);
             else if (this.responseType === 'json') forwardTweetCtx(sUrl, JSON.stringify(this.response), tpl, ctxOp);
           } catch (e) { /* 忽略 */ }
         });
       } else {
-        this.__xguru = GROK_ADD_RE.test(sUrl) ? { grokUrl: sUrl, headers: {} } : null;
+        this.__xdata = GROK_ADD_RE.test(sUrl) ? { grokUrl: sUrl, headers: {} } : null;
         if (sUrl) {
           captureGrokTxHeader(sUrl, null);
           reportUnmatchedGql(sUrl, mUpper);
@@ -587,10 +564,10 @@
       if (name) {
         const lk = String(name).toLowerCase();
         if (lk === 'authorization' && value) lastAuth = String(value);
-        if (lk === 'x-client-transaction-id' && this.__xguru && this.__xguru.grokUrl && String(value || '').length > 16) {
-          window.__xguruCapturedGrokTxId = String(value);
+        if (lk === 'x-client-transaction-id' && this.__xdata && this.__xdata.grokUrl && String(value || '').length > 16) {
+          window.__xdataCapturedGrokTxId = String(value);
         }
-        if (this.__xguru && KEEP_HEADERS.has(lk)) this.__xguru.headers[lk] = String(value);
+        if (this.__xdata && KEEP_HEADERS.has(lk)) this.__xdata.headers[lk] = String(value);
       }
     } catch (e) {
       /* 忽略 */
@@ -600,7 +577,7 @@
 
   XMLHttpRequest.prototype.send = function (body) {
     try {
-      if (this.__xguru && typeof body === 'string') this.__xguru.body = body;
+      if (this.__xdata && typeof body === 'string') this.__xdata.body = body;
     } catch (e) {
       /* 忽略 */
     }
@@ -703,7 +680,7 @@
     } catch (e) { /* 保留原 features */ }
   }
 
-  window.__xguruFindGqlOp = (opName) => findResourceOp(opName) || findWebpackOp(opName);
+  window.__xdataFindGqlOp = (opName) => findResourceOp(opName) || findWebpackOp(opName);
 
   async function buildGqlRequestUrl(opName, variables, savedTpl) {
     const varsJson = JSON.stringify(variables || {});
@@ -800,9 +777,9 @@
       'x-twitter-auth-type': 'OAuth2Session',
       'x-twitter-client-language': resolveClientLang(targetLang),
     });
-    if (window.__xguruXct && typeof window.__xguruXct.generateTxId === 'function') {
+    if (window.__xdataXct && typeof window.__xdataXct.generateTxId === 'function') {
       try {
-        headers['x-client-transaction-id'] = await window.__xguruXct.generateTxId(method, u.pathname);
+        headers['x-client-transaction-id'] = await window.__xdataXct.generateTxId(method, u.pathname);
       } catch (e) { /* 忽略签名降级 */ }
     }
     const body = bodyOverride !== undefined ? bodyOverride : reqSpec.body;
@@ -1023,96 +1000,6 @@
           return;
         }
         reply({ ok: true, status: res.status || 200, tweetId: postedId });
-      } catch (e) {
-        reply({ ok: false, status: 0, error: (e && e.message) || 'network_error' });
-      }
-      return;
-    }
-    if (ev.data.source === BM_FETCH_REQ) {
-      const { id, handle, userId: initUserId, templates, targetLang } = ev.data;
-      const reply = (payload) => window.postMessage(Object.assign({ source: BM_FETCH_DONE, id, handle }, payload), location.origin);
-      try {
-        let userId = initUserId ? String(initUserId) : '';
-        let profile = null;
-        let lastRem = null;
-        let lastReset = null;
-
-        if (!userId) {
-          const userSpec = await buildGqlRequestUrl('UserByScreenName', {
-            screen_name: String(handle || ''),
-            withSafetyModeUserFields: true,
-          }, templates && templates.UserByScreenName);
-          if (!userSpec) {
-            reply({ ok: false, status: 0, error: '未找到用户信息查询模板，请刷新 X 后重试' });
-            return;
-          }
-          const uRes = await callXJson(userSpec, 'GET', undefined, targetLang);
-          lastRem = uRes.rateRemaining;
-          lastReset = uRes.rateReset;
-          if (!uRes.ok) {
-            reply({
-              ok: false,
-              status: uRes.status,
-              rateRemaining: lastRem != null ? Number(lastRem) : null,
-              rateReset: lastReset != null ? Number(lastReset) : null,
-              error: uRes.status === 429 ? 'rate_limited' : `HTTP ${uRes.status}`,
-            });
-            return;
-          }
-          profile = parseUserByScreenName(uRes.text);
-          if (!profile || !profile.userId) {
-            reply({ ok: false, status: 404, error: `未找到账号 @${handle}` });
-            return;
-          }
-          userId = profile.userId;
-        }
-
-        let twSpec = null;
-        if (!(templates && templates.UserOriginalsTimeline && !(templates && templates.UserTweets))) {
-          twSpec = await buildGqlRequestUrl('UserTweets', {
-            userId,
-            count: 30,
-            includePromotedContent: true,
-            withQuickPromoteEligibilityTweetFields: true,
-            withVoice: true,
-            withV2Timeline: true,
-          }, templates && templates.UserTweets);
-        }
-        if (!twSpec) {
-          twSpec = await buildGqlRequestUrl('UserOriginalsTimeline', {
-            userId,
-            count: 30,
-            includePromotedContent: true,
-            withQuickPromoteEligibilityTweetFields: true,
-            withVoice: true,
-          }, templates && templates.UserOriginalsTimeline);
-        }
-        if (!twSpec) {
-          reply({ ok: false, status: 0, profile, error: '未找到推文查询模板，请先浏览任意用户主页后重试' });
-          return;
-        }
-        const tRes = await callXJson(twSpec, 'GET', undefined, targetLang);
-        lastRem = tRes.rateRemaining != null ? tRes.rateRemaining : lastRem;
-        lastReset = tRes.rateReset != null ? tRes.rateReset : lastReset;
-        if (!tRes.ok) {
-          reply({
-            ok: false,
-            status: tRes.status,
-            profile,
-            rateRemaining: lastRem != null ? Number(lastRem) : null,
-            rateReset: lastReset != null ? Number(lastReset) : null,
-            error: tRes.status === 429 ? 'rate_limited' : `HTTP ${tRes.status}`,
-          });
-          return;
-        }
-        reply({
-          ok: true,
-          status: tRes.status,
-          profile,
-          tweetsBody: tRes.text,
-          rateRemaining: lastRem != null ? Number(lastRem) : null,
-          rateReset: lastReset != null ? Number(lastReset) : null,
-        });
       } catch (e) {
         reply({ ok: false, status: 0, error: (e && e.message) || 'network_error' });
       }

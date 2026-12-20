@@ -16,7 +16,6 @@
   const BLACKLIST_REASONS = ['bot', 'spam', 'skip'];
   const PEEK_PROFILES = {
     normal: { cooldownMs: 60 * 60000, maxPerDay: 4 },
-    low: { cooldownMs: 4 * HOUR_MS, maxPerDay: 1 },
   };
   const MAX_BLACKLIST_ITEMS = 500;
   const MAX_HISTORY_IDS = 400;
@@ -60,10 +59,10 @@
 
   function ensureReplyGuardState(acct) {
     if (!acct || typeof acct !== 'object') {
-      return { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '', peekCount: 0, mutedUntil: 0 };
+      return { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '', peekCount: 0 };
     }
     if (!acct.replyGuard || typeof acct.replyGuard !== 'object') {
-      acct.replyGuard = { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '', peekCount: 0, mutedUntil: 0 };
+      acct.replyGuard = { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '', peekCount: 0 };
     }
     const rg = acct.replyGuard;
     if (!Array.isArray(rg.blacklist)) rg.blacklist = [];
@@ -73,7 +72,7 @@
     rg.lastPeekAt = Number(rg.lastPeekAt) || 0;
     rg.peekDay = typeof rg.peekDay === 'string' ? rg.peekDay : '';
     rg.peekCount = Number(rg.peekCount) || 0;
-    rg.mutedUntil = Number(rg.mutedUntil) || 0;
+    delete rg.mutedUntil; // 免打扰已移除
     return rg;
   }
 
@@ -149,19 +148,6 @@
     rg.peekDay = day;
     rg.lastPeekAt = ts;
     return rg;
-  }
-
-  function calcSnoozeUntil(kind, now, tz) {
-    const ts = Number.isFinite(now) ? now : Date.now();
-    if (kind === '2h') return ts + 2 * HOUR_MS;
-    const T = TZ();
-    const nextMidnight = tz && T && typeof T.nextMidnightMs === 'function'
-      ? T.nextMidnightMs(ts, tz)
-      : (() => {
-        const d = new Date(ts);
-        return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime();
-      })();
-    return Math.max(nextMidnight, ts + 4 * HOUR_MS);
   }
 
   function snowflakeToMs(id) {
@@ -422,13 +408,11 @@
     const settings = o.settings || {};
     const candidates = Array.isArray(o.candidates) ? o.candidates : [];
     const now = Number.isFinite(o.now) ? o.now : Date.now();
-    if (!acct || settings.replyGuardAutoPeek === false) return false;
+    if (!acct || settings.replyGuardAutoPeek !== true) return false; // 只有用户明确开启才巡检
     if (!candidates.length) return false;
 
     const rg = ensureReplyGuardState(acct);
-    if (rg.mutedUntil && now < rg.mutedUntil) return false;
-    const freq = settings.replyGuardPeekFreq === 'low' ? 'low' : 'normal';
-    const prof = PEEK_PROFILES[freq];
+    const prof = PEEK_PROFILES.normal;
     if (rg.lastPeekAt && now - rg.lastPeekAt < prof.cooldownMs) return false;
 
     const day = todayKey(now, resolveOptTz(o));
@@ -454,7 +438,6 @@
     markReplied,
     markSkipped,
     markPeekShown,
-    calcSnoozeUntil,
     snowflakeToMs,
     collectUnrepliedCandidates,
     hasOwnReplyInGraph,

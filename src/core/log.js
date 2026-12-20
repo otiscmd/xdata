@@ -134,8 +134,6 @@
       syncTemplateHasCred,
       updated: acct.updated ? Object.assign({}, acct.updated) : null,
       onboardStarted: !!acct.onboardStarted,
-      onboardCelebrated: !!acct.onboardCelebrated,
-      onboardSpotlightDismissed: !!acct.onboardSpotlightDismissed,
     };
   }
 
@@ -163,7 +161,6 @@
         topCount: Array.isArray(m.top) ? m.top.length : 0,
         topUntitledCount: Array.isArray(m.top) ? m.top.filter((p) => !p || !p.text).length : 0,
         poolCount: typeof m.poolCount === 'number' ? m.poolCount : 0,
-        insightsCount: Array.isArray(m.insights) ? m.insights.length : 0,
         isEnrolled: !!m.isEnrolled,
         showThresholdProgress: !!m.showThresholdProgress,
         status: m.status || 'unknown',

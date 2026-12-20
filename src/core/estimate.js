@@ -282,63 +282,6 @@
     return { top, pool };
   }
 
-  function hourBucket(ms, tz) {
-    const T = TZ();
-    const h = tz && T && typeof T.hourInTz === 'function' ? T.hourInTz(ms, tz) : new Date(ms).getHours();
-    const start = Math.floor(h / 3) * 3;
-    return `${String(start).padStart(2, '0')}:00–${String(start + 3).padStart(2, '0')}:00`;
-  }
-
-  /** 爆款公式解读：只陈述事实，最多 3 条 */
-  function insights(top, pool, allPosts, rangeDays, now, lang, tz) {
-    const en = lang === 'en';
-    const out = [];
-    if (top.length < 3) return out;
-    const n = top.length;
-    const rest = pool.filter((p) => !top.includes(p));
-
-    const isArticle = top.every((p) => p.kind === 'article');
-    const withMedia = top.filter((p) => p.media !== 'none').length;
-    const video = top.filter((p) => p.media === 'video').length;
-    const restMediaPct = rest.length ? rest.filter((p) => p.media !== 'none').length / rest.length : null;
-    const all = (k) => (en ? (k === n ? `All ${n}` : `${k} of ${n}`) : k === n ? `${n} 篇都` : `${n} 篇里 ${k} 篇`);
-    if (isArticle) {
-      /* 文章自带封面卡片，图片维度没有区分度，跳过 */
-    } else if (video >= Math.ceil(n / 2)) out.push(en ? `${all(video)} have video` : `${all(video)}带视频`);
-    else if (withMedia >= Math.ceil(n * 0.6) && (restMediaPct == null || withMedia / n > restMediaPct + 0.15)) {
-      out.push(en
-        ? `${all(withMedia)} have images or video` + (restMediaPct != null ? ` (others ${Math.round(restMediaPct * 100)}%)` : '')
-        : `${all(withMedia)}带图或视频` + (restMediaPct != null ? `（其余帖子 ${Math.round(restMediaPct * 100)}%）` : ''));
-    } else if (withMedia <= Math.floor(n * 0.4)) out.push(en ? `${all(n - withMedia)} are text-only` : `${all(n - withMedia)}是纯文字`);
-
-    const buckets = {};
-    for (const p of top) buckets[hourBucket(p.createdAt, tz)] = (buckets[hourBucket(p.createdAt, tz)] || 0) + 1;
-    const [bk, bc] = Object.entries(buckets).sort((a, b) => b[1] - a[1])[0];
-    if (bc >= Math.ceil(n / 2)) out.push(en ? `${bc} posted at ${bk}` : `${bc} 篇发在 ${bk}`);
-
-    const avgLen = Math.round(top.reduce((s, p) => s + [...p.text].length, 0) / n);
-    const restLen = rest.length ? Math.round(rest.reduce((s, p) => s + [...p.text].length, 0) / rest.length) : null;
-    if (avgLen > 0) {
-      if (isArticle) {
-        if (restLen != null && restLen > 0 && Math.abs(avgLen - restLen) / Math.max(restLen, 1) > 0.3) {
-          out.push(en
-            ? `avg ${avgLen}-char title, ${avgLen > restLen ? 'longer' : 'shorter'} than others (${restLen})`
-            : `标题平均 ${avgLen} 字，比其余文章${avgLen > restLen ? '长' : '短'}（${restLen} 字）`);
-        } else {
-          out.push(en ? `avg ${avgLen}-char title` : `标题平均 ${avgLen} 字`);
-        }
-      } else if (restLen != null && Math.abs(avgLen - restLen) / Math.max(restLen, 1) > 0.3) {
-        out.push(en
-          ? `avg ${avgLen} chars, ${avgLen > restLen ? 'longer' : 'shorter'} than others (${restLen})`
-          : `平均 ${avgLen} 字，比其余帖子${avgLen > restLen ? '长' : '短'}（${restLen} 字）`);
-      } else {
-        out.push(en ? `avg ${avgLen} chars` : `平均 ${avgLen} 字`);
-      }
-    }
-
-    return out.slice(0, 3);
-  }
-
   /** 回复在最近 rangeDays 天曝光中的占比（回复不计入奖励） */
   function replyShare(allPosts, rangeDays, now) {
     const since = (now || Date.now()) - rangeDays * DAY;
@@ -772,7 +715,7 @@
 
   const api = {
     addDays, diffDays, lastDay, sumRange, rolling90, trend7, etaDays, cycleWindow, currentWindow, calibrate, payoutStats, earnings,
-    topPosts, insights, replyShare, rate, aggregateTodayLive, todayPostBreakdown, rangePostBreakdown, CYCLE,
+    topPosts, replyShare, rate, aggregateTodayLive, todayPostBreakdown, rangePostBreakdown, CYCLE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { estimate: api });

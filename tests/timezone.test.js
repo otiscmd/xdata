@@ -233,48 +233,28 @@ test('recordPostSnaps、todayPostBreakdown、rangePostBreakdown 与时区切换�
   assert.equal(legacyCheck.baselineMode, 'since_prev');
 });
 
-test('所有下游时间逻辑按所选时区计算：insights、copilot、replyGuard、velocityPopover 与 share', () => {
-  // 1. E.insights 发帖时段桶按所选时区聚合
-  const postTime = Date.parse('2026-12-11T02:00:00Z'); // 北京 10:00 (09:00–12:00) | 纽约 21:00 (21:00–24:00)
-  const posts = [
-    { id: '1', kind: 'post', createdAt: postTime, text: '帖子一内容略长一点以便计算字数', media: 'image', impressions: 5000, engagements: 200 },
-    { id: '2', kind: 'post', createdAt: postTime + 1800000, text: '帖子二内容略长一点以便计算字数', media: 'image', impressions: 4000, engagements: 180 },
-    { id: '3', kind: 'post', createdAt: postTime + 3600000, text: '帖子三内容略长一点以便计算字数', media: 'image', impressions: 3000, engagements: 150 },
-  ];
-  const insSh = E.insights(posts, posts, posts, 7, postTime + 7200000, 'zh', 'Asia/Shanghai');
-  const insNy = E.insights(posts, posts, posts, 7, postTime + 7200000, 'en', 'America/New_York');
-  assert.ok(insSh.some((x) => x.includes('09:00–12:00')), `Expected 09:00-12:00 in Shanghai, got ${insSh}`);
-  assert.ok(insNy.some((x) => x.includes('21:00–24:00')), `Expected 21:00-24:00 in New York, got ${insNy}`);
+test('所有下游时间逻辑按所选时区计算：copilot、replyGuard、velocityPopover 与 share', () => {
+  const postTime = Date.parse('2026-12-11T02:00:00Z'); // 北京 10:00 | 纽约 21:00
 
-  // 2. copilot.calcSnoozeUntil / shouldAutoPeek / buildTopFormulaPrompt
+  // 1. copilot.shouldAutoPeek 的每日次数按所选时区重置
   const now = Date.parse('2026-12-11T17:00:00Z'); // 北京 12-12 01:00 | 纽约 12-11 12:00
-  const snoozeSh = C.calcSnoozeUntil('today', now, 'Asia/Shanghai');
-  const snoozeNy = C.calcSnoozeUntil('today', now, 'America/New_York');
-  assert.equal(snoozeSh, TZ.dayStartMs('2026-12-13', 'Asia/Shanghai'));
-  assert.equal(snoozeNy, TZ.dayStartMs('2026-12-12', 'America/New_York'));
 
   const cpAcct = {
-    copilot: { peekDay: '2026-12-11', peekCount: 5, lastPeekAt: 0, mutedUntil: 0, seenIds: [], adopted: [] },
+    copilot: { peekDay: '2026-12-11', peekCount: 5, lastPeekAt: 0, seenIds: [], adopted: [] },
   };
   const radar = { items: [{ id: 'r1', views: 20000, velocity: 5000, isHighMatch: true }] };
   // 北京已进入 12-12，配额已重置；纽约仍是 12-11，今天已达 5 次上限
   assert.ok(C.shouldAutoPeek({ acct: cpAcct, radar, settings: { copilotAutoPeek: true, timezone: 'Asia/Shanghai' }, now }));
   assert.equal(C.shouldAutoPeek({ acct: cpAcct, radar, settings: { copilotAutoPeek: true, timezone: 'America/New_York' }, now }), null);
 
-  const formulaPromptSh = C.buildTopFormulaPrompt({ topPosts: posts, statsFacts: insSh, lang: 'zh', tz: 'Asia/Shanghai' });
-  const formulaPromptNy = C.buildTopFormulaPrompt({ topPosts: posts, statsFacts: insNy, lang: 'en', tz: 'America/New_York' });
-  assert.ok(formulaPromptSh.includes('发布 10:00'));
-  assert.ok(formulaPromptNy.includes('Time: 21:00'));
-
-  // 3. replyGuard.calcSnoozeUntil / shouldAutoPeekReplies
-  assert.equal(RG.calcSnoozeUntil('today', now, 'Asia/Shanghai'), TZ.dayStartMs('2026-12-13', 'Asia/Shanghai'));
+  // 2. replyGuard.shouldAutoPeekReplies 的每日批次按所选时区重置
   const rgAcct = {
-    replyGuard: { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '2026-12-11', peekCount: 4, mutedUntil: 0 },
+    replyGuard: { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '2026-12-11', peekCount: 4 },
   };
   assert.equal(RG.shouldAutoPeekReplies({ acct: rgAcct, candidates: [{ id: 'c1' }], settings: { replyGuardAutoPeek: true, timezone: 'Asia/Shanghai' }, now }), true);
   assert.equal(RG.shouldAutoPeekReplies({ acct: rgAcct, candidates: [{ id: 'c1' }], settings: { replyGuardAutoPeek: true, timezone: 'America/New_York' }, now }), false);
 
-  // 4. V.renderVelocityPopover 悬停精确时间戳按指定时区格式化
+  // 3. V.renderVelocityPopover 悬停精确时间戳按指定时区格式化
   const tw = { id: '555', authorHandle: 'a', views: 5000, likes: 100, retweets: 20, replies: 5, bookmarks: 10, createdAt: postTime };
   const popSh = V.renderVelocityPopover(tw, { tier: 'surging', velocityLabel: '2k/h', createdAt: postTime, ageMs: 3600000 }, 'zh', 'Asia/Shanghai');
   const popNy = V.renderVelocityPopover(tw, { tier: 'surging', velocityLabel: '2k/h', createdAt: postTime, ageMs: 3600000 }, 'en', 'America/New_York');
@@ -421,9 +401,9 @@ test('P.parseGrokCreditsConfig 解码真实 gRPC-Web 响应，且设置页与小
   assert.ok(setGrokZh.includes('12.16 23:14 重置'));
   assert.ok(setGrokZh.includes('width:65%'));
 
-  const mProZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', timezone: 'Asia/Shanghai', aiProvider: 'xguru-pro' }), now);
-  const setProZh = V.render(mProZh, { showSettings: true, settingsTab: 'spirit' });
-  assert.ok(setProZh.includes('set-grok-quota-box hidden'));
+  const mByokZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', timezone: 'Asia/Shanghai', aiProvider: 'openai-compatible' }), now);
+  const setByokZh = V.render(mByokZh, { showSettings: true, settingsTab: 'spirit' });
+  assert.ok(setByokZh.includes('set-grok-quota-box hidden'));
 
   // 小精灵写稿 & 爆款拆解弹窗：余量 >15% 不提醒；<=15% 且使用 x-grok 时显示轻量提醒与切换按钮
   const copilotUiDraft = {
@@ -437,36 +417,25 @@ test('P.parseGrokCreditsConfig 解码真实 gRPC-Web 响应，且设置页与小
       generatedTemplateId: 'contrarian',
     },
   };
-  const copilotUiBreakdown = {
-    copilot: {
-      open: true,
-      mode: 'breakdown',
-      source: { id: 't2', authorHandle: 'b', text: '拆解推文' },
-      insight: { tier: 'viral', velocityLabel: '12k/h', score: 90 },
-      breakdown: { hook: '钩子', why: '原因', formula: '公式', reuse: '复用' },
-    },
-  };
   assert.equal(V.renderCopilotBubble(mGrokZh, copilotUiDraft).includes('data-copilot-quota-warn'), false);
 
   acct.grokQuota = { usedPct: 88, remainingPct: 12, resetAtMs: parsed.resetAtMs, updatedAt: now };
   const mLowZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', timezone: 'Asia/Shanghai', aiProvider: 'x-grok' }), now);
   const lowDraftHtml = V.renderCopilotBubble(mLowZh, copilotUiDraft);
-  const lowBdHtml = V.renderCopilotBubble(mLowZh, copilotUiBreakdown);
   assert.ok(lowDraftHtml.includes('data-copilot-quota-warn="1"'));
   assert.ok(lowDraftHtml.includes('Grok 本周仅剩 12%（12.16 23:14 重置）'));
   assert.ok(lowDraftHtml.includes('data-act="copilot-open-ai-settings"'));
-  assert.ok(lowBdHtml.includes('data-copilot-quota-warn="1"'));
-  assert.ok(lowBdHtml.includes('切换模型'));
+  assert.ok(lowDraftHtml.includes('切换模型'));
 
-  // 英文低额度与切换 Pro 后不再提示
+  // 英文低额度与切换自定义 API 后不再提示
   const mLowEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', timezone: 'America/New_York', aiProvider: 'x-grok' }), now);
   const lowDraftEn = V.renderCopilotBubble(mLowEn, copilotUiDraft);
   assert.ok(lowDraftEn.includes('Grok 12% left this week'));
   assert.ok(lowDraftEn.includes('Switch AI'));
   assert.equal(/[\u4e00-\u9fa5]/.test(lowDraftEn.replace(/测试推文|草稿一/g, '')), false);
 
-  const mLowPro = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', aiProvider: 'xguru-pro' }), now);
-  assert.equal(V.renderCopilotBubble(mLowPro, copilotUiDraft).includes('data-copilot-quota-warn'), false);
+  const mLowByok = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', aiProvider: 'openai-compatible' }), now);
+  assert.equal(V.renderCopilotBubble(mLowByok, copilotUiDraft).includes('data-copilot-quota-warn'), false);
 
   // 已过重置时间则不再提示旧的低额度警告
   acct.grokQuota = { usedPct: 100, remainingPct: 0, resetAtMs: now - 1000, updatedAt: now - 60000 };

@@ -175,7 +175,7 @@ test('calibrate 按周二截止的曝光期校准单价并估算下次发放', (
   assert.equal(e.accrual.payDate, '2027-01-01');
 });
 
-test('topPosts 与爆款公式解读', () => {
+test('topPosts 排序与回复曝光占比', () => {
   const now = Date.parse('2026-12-09T12:00:00Z');
   const mk = (id, imp, media, hour, kind, text) => ({
     id, kind: kind || 'post', createdAt: Date.parse(`2026-12-0${3 + (id % 5)}T${String(hour).padStart(2, '0')}:00:00`), text: text || 'x'.repeat(100),
@@ -185,11 +185,8 @@ test('topPosts 与爆款公式解读', () => {
     mk(1, 50000, 'image', 21), mk(2, 40000, 'image', 22), mk(3, 30000, 'image', 21), mk(4, 20000, 'none', 9), mk(5, 15000, 'image', 22),
     mk(6, 500, 'none', 9, 'post', 'x'.repeat(20)), mk(7, 400, 'none', 10, 'post', 'x'.repeat(20)), mk(8, 90000, 'none', 10, 'reply'),
   ];
-  const { top, pool } = E.topPosts(posts, { kind: 'post', rangeDays: 7, sortBy: 'impressions', now });
+  const { top } = E.topPosts(posts, { kind: 'post', rangeDays: 7, sortBy: 'impressions', now });
   assert.deepEqual(top.map((p) => p.id), [1, 2, 3, 4, 5]);
-  const ins = E.insights(top, pool, posts, 7, now);
-  assert.ok(ins.some((s) => s.includes('4 篇带图或视频')), ins.join('|'));
-  assert.ok(ins.some((s) => s.includes('21:00–24:00')), ins.join('|'));
   assert.ok(E.replyShare(posts, 7, now) > 0.3);
 });
 
@@ -282,7 +279,7 @@ test('同步骨架浮层与设置页返回入口渲染', () => {
 
   const syncingHtml = V.render(m, { collapsed: false, syncing: true });
   assert.ok(!syncingHtml.includes('skel-overlay'));
-  assert.ok(syncingHtml.includes('spinning'));
+  assert.ok(syncingHtml.includes('data-act="sync-now" disabled>刷新中<'));
   assert.ok(syncingHtml.includes('正在同步…'));
   assert.ok(syncingHtml.includes('近 7 天认证曝光'));
   assert.ok(syncingHtml.includes('data-act="sync-now"'));
@@ -300,8 +297,8 @@ test('同步骨架浮层与设置页返回入口渲染', () => {
   assert.ok(settingsHtml.includes('嵌入右侧栏'));
   assert.ok(settingsHtml.includes('悬浮弹窗'));
   assert.ok(settingsHtml.includes('class="mode-svg"'));
-  assert.ok(settingsHtml.includes('给个五星好评'));
-  assert.ok(syncingHtml.includes('★ 好评'));
+  assert.ok(!settingsHtml.includes('好评'));
+  assert.ok(!syncingHtml.includes('好评'));
   assert.equal(S.DEFAULT_SETTINGS.embedSidebar, true);
 });
 
@@ -356,18 +353,13 @@ test('仅有 12 天曝光数据或无重叠历史时也能给出下次预估而�
   assert.equal(Math.round(eHist.nextEst.est.mid), 985);
 });
 
-test('新用户无数据时展示带 SVG 示意图的居中遮罩弹窗与内联引导', () => {
+test('新用户无数据时只在面板内展示带 SVG 示意图的引导步骤', () => {
   const now = Date.parse('2026-12-09T12:00:00Z');
   const empty = S.emptyAccount('NewCreator');
   const m = V.buildModel(empty, Object.assign({}, S.DEFAULT_SETTINGS), now);
 
-  const modalHtml = V.render(m, { collapsed: false, onboardModal: true });
-  assert.ok(modalHtml.includes('ob-backdrop'));
-  assert.ok(modalHtml.includes('ob-modal'));
-  assert.ok(modalHtml.includes('3 步开启自动数据看板'));
-  assert.ok(modalHtml.includes('data-act="dismiss-onboard"'));
-
-  const inlineHtml = V.render(m, { collapsed: false, onboardModal: false });
+  const inlineHtml = V.render(m, { collapsed: false });
+  assert.ok(!inlineHtml.includes('dismiss-onboard') && !inlineHtml.includes('ob-modal'));
   assert.ok(!inlineHtml.includes('ob-backdrop'));
   assert.ok(inlineHtml.includes('class="ob-svg"'));
   assert.ok(inlineHtml.includes('同步曝光趋势'));
@@ -453,17 +445,15 @@ test('底栏只用一行显示同步状态，按较早的同步时间算，明�
   assert.ok(html.includes('sync-st st-ok'));
   assert.ok(html.includes('13 分钟前已同步'));
   assert.ok(html.includes('曝光同步于 2 分钟前'));
-  assert.ok(html.includes('class="chip rate"'));
-  assert.equal(V.LINKS.author, 'https://x.com/Mileson07');
+  assert.ok(!html.includes('class="chip rate"'));
+  assert.equal(V.LINKS.author, undefined);
   const footZh = html.slice(html.indexOf('<div class="foot">'));
-  assert.ok(footZh.includes('<a class="chip" href="https://x.com/Mileson07" target="_blank" rel="noopener"'));
-  assert.ok(footZh.includes('关注作者'));
+  assert.ok(!footZh.includes('关注作者') && !footZh.includes('Mileson'));
   assert.ok(!footZh.includes(V.LINKS.analytics) && !footZh.includes(V.LINKS.rewards));
 
   const htmlEn = V.render(V.buildModel(a, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now), { collapsed: false, dismissOnboard: true });
   const footEn = htmlEn.slice(htmlEn.indexOf('<div class="foot">'));
-  assert.ok(footEn.includes('<a class="chip" href="https://x.com/Mileson07" target="_blank" rel="noopener"'));
-  assert.ok(footEn.includes('Follow Author'));
+  assert.ok(!footEn.includes('Follow Author'));
   assert.ok(!/[\u4e00-\u9fa5]/.test(footEn), 'English footer should not contain Chinese');
 
   a.updated.ocr = now - 3 * 3600000;
@@ -542,11 +532,11 @@ test('设置页隐藏底栏，主面板显示"距下次发放内容奖励"', () 
   assert.ok(main.includes('距下次发放内容奖励'));
 });
 
-test('英文品牌名为 XGuru', () => {
+test('英文品牌名为 xdata', () => {
   V.setLang('en');
-  assert.equal(V.brandName(), 'XGuru');
+  assert.equal(V.brandName(), 'xdata');
   V.setLang('zh');
-  assert.equal(V.brandName(), '蓝V大神');
+  assert.equal(V.brandName(), 'xdata');
 });
 
 test('topPosts 按互动率排序：有 >=1000 曝光时过滤低曝光，全部 <1000 时回退展示且不误报无数据', () => {
@@ -685,7 +675,7 @@ test('log.js 环形截断、敏感字段脱敏与诊断报告结构', () => {
   assert.equal(report.logs.length, 3);
 });
 
-test('设置页渲染导出日志入口，引导目标与庆祝弹窗中英文渲染正确', () => {
+test('设置页渲染导出日志入口，面板内引导步骤中英文渲染正确', () => {
   const now = Date.parse('2026-12-09T12:00:00Z');
   let acct = S.emptyAccount('NewBlueV');
   acct = S.mergeOverview(acct, P.parseOverview(overviewFixture(7, () => 600, () => 1000)), now);
@@ -713,41 +703,6 @@ test('设置页渲染导出日志入口，引导目标与庆祝弹窗中英文�
   assert.ok(step2EnHtml.includes('Sync top posts'));
   assert.ok(!/[\u4e00-\u9fa5]/.test(step2EnHtml), 'English dashboard should not contain Chinese');
 
-  // 3) 引导完成庆祝弹窗：去掉波纹与左上角 brand、展示用户圆形头像、清单居中、单按钮"回到主页"
-  acct.avatar = 'https://pbs.twimg.com/profile_images/1/avatar_bigger.jpg';
-  const mZhAvatar = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now);
-  const celebZh = V.render(mZhAvatar, { celebrateModal: true });
-  assert.ok(celebZh.includes('celeb-modal'));
-  assert.ok(celebZh.includes('celeb-stage'));
-  assert.ok(!celebZh.includes('celeb-ring'));
-  assert.ok(celebZh.includes('<img class="celeb-avatar" src="https://pbs.twimg.com/profile_images/1/avatar_bigger.jpg" alt="">'));
-  assert.ok(!celebZh.includes('class="brand"'));
-  assert.ok(celebZh.includes('celeb-list-in'));
-  assert.ok(celebZh.includes('恭喜你，加入蓝V大神'));
-  assert.ok(!celebZh.includes('留在当前页'));
-  assert.ok(celebZh.includes('data-act="celebrate-home"'));
-  assert.ok(celebZh.includes('data-act="celebrate-next-spirit"'));
-  assert.ok(celebZh.includes('>先跳过，回到主页<'));
-
-  // 无头像时回退到品牌标志，且无波纹
-  const celebNoAvatar = V.render(mZh, { celebrateModal: true });
-  assert.ok(!celebNoAvatar.includes('celeb-avatar'));
-  assert.ok(!celebNoAvatar.includes('celeb-ring'));
-
-  // 英文模式（庆祝弹窗 + 引导弹窗均无中文字符；未达标用户显示门槛进度而非收益）
-  const celebEn = V.render(mEn, { celebrateModal: true });
-  assert.ok(!celebEn.includes('class="brand"'));
-  assert.ok(!celebEn.includes('celeb-ring'));
-  assert.ok(celebEn.includes('Welcome to XGuru!'));
-  assert.ok(celebEn.includes('Eligibility &amp; progress synced') || celebEn.includes('Eligibility & progress synced'));
-  assert.ok(celebEn.includes('data-act="celebrate-next-spirit"'));
-  assert.ok(celebEn.includes('>Skip to Home<'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(celebEn), 'English celebration modal should not contain Chinese');
-
-  const celebNotEligZh = V.render(mZh, { celebrateModal: true });
-  assert.ok(celebNotEligZh.includes('收益门槛与进度已同步'));
-  assert.ok(!celebNotEligZh.includes('创作者收益与状态已同步'));
-
   // 已进入收益页（第 1 步）但尚未同步曝光时，面板内仍保留第 2 步（step2 -> analytics）入口
   let onlyOcrAcct = S.emptyAccount('OnlyRewards');
   onlyOcrAcct = S.mergeOcr(onlyOcrAcct, {
@@ -757,12 +712,10 @@ test('设置页渲染导出日志入口，引导目标与庆祝弹窗中英文�
   const onlyOcrHtml = V.render(V.buildModel(onlyOcrAcct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now), { collapsed: false });
   assert.ok(onlyOcrHtml.includes(`data-onboard-target="step2" href="${V.LINKS.analytics}"`));
 
-  const onboardEn = V.render(mEn, { onboardModal: true });
-  assert.ok(onboardEn.includes('3 steps to your auto dashboard'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(onboardEn), 'English onboard modal should not contain Chinese');
+
 });
 
-test('展开卡片顶栏先展示头像与 @handle，第二行展示蓝V大神/XGuru称号', () => {
+test('展开卡片顶栏先展示头像与 @handle，第二行展示xdata称号', () => {
   const now = Date.parse('2026-12-09T12:00:00Z');
   let acct = S.emptyAccount('ChaojifengPro88');
   acct.avatar = 'https://pbs.twimg.com/profile_images/1/avatar_bigger.jpg';
@@ -774,12 +727,12 @@ test('展开卡片顶栏先展示头像与 @handle，第二行展示蓝V大神/X
   assert.ok(zhHtml.includes('<div class="head-meta">'));
   assert.ok(zhHtml.includes('<span class="who" title="@ChaojifengPro88">@ChaojifengPro88</span>'));
   assert.ok(zhHtml.includes('class="brand head-brand"'));
-  assert.ok(zhHtml.includes('<span>蓝V大神</span>'));
-  assert.ok(zhHtml.indexOf('@ChaojifengPro88') < zhHtml.indexOf('<span>蓝V大神</span>'));
+  assert.ok(zhHtml.includes('<span>xdata</span>'));
+  assert.ok(zhHtml.indexOf('@ChaojifengPro88') < zhHtml.indexOf('<span>xdata</span>'));
 
   const enHtml = V.render(V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now), { collapsed: false });
-  assert.ok(enHtml.includes('<span>XGuru</span>'));
-  assert.ok(enHtml.indexOf('@ChaojifengPro88') < enHtml.indexOf('<span>XGuru</span>'));
+  assert.ok(enHtml.includes('<span>xdata</span>'));
+  assert.ok(enHtml.indexOf('@ChaojifengPro88') < enHtml.indexOf('<span>xdata</span>'));
 
   // 无头像时不输出 <img>，称号布局保持完整
   acct.avatar = null;
@@ -787,7 +740,7 @@ test('展开卡片顶栏先展示头像与 @handle，第二行展示蓝V大神/X
   assert.ok(noAvatarHtml.includes('<div class="head-id">'));
   assert.ok(!noAvatarHtml.includes('class="avatar"'));
   assert.ok(noAvatarHtml.includes('<span class="who" title="@ChaojifengPro88">@ChaojifengPro88</span>'));
-  assert.ok(noAvatarHtml.includes('<span>蓝V大神</span>'));
+  assert.ok(noAvatarHtml.includes('<span>xdata</span>'));
 });
 
 test('share.postTemplates / postText 多组模板先站在用户视角晒数据，最后顺带推荐安装，中英文与缺省字段均正确', () => {
@@ -801,7 +754,7 @@ test('share.postTemplates / postText 多组模板先站在用户视角晒数据�
     assert.equal(parts.length, 2, `template ${tpl.id} should have 2 paragraphs`);
     assert.ok(!parts[0].includes(brand), `template ${tpl.id} paragraph 1 should not mention ${brand}`);
     assert.ok(parts[1].includes(brand), `template ${tpl.id} paragraph 2 should mention ${brand}`);
-    assert.ok(parts[1].includes('https://chromewebstore.google.com/detail/'), `template ${tpl.id} should include store URL`);
+    assert.ok(parts[1].endsWith(V.LINKS.github), `template ${tpl.id} should include project URL`);
     assert.ok(!tpl.text.includes('—'), `template ${tpl.id} should not contain em-dash`);
     const bodyNoUrl = tpl.text.slice(0, tpl.text.lastIndexOf('\n'));
     assert.ok(!bodyNoUrl.includes('：'), `template ${tpl.id} should not contain fullwidth colon`);
@@ -824,7 +777,7 @@ test('share.postTemplates / postText 多组模板先站在用户视角晒数据�
     assert.deepEqual(tplsEnrolledZh.map((t) => t.id), allIds);
     assert.equal(Share.postText(enrolledFull), Share.postText(enrolledFull, 'shock'));
     assert.ok(Share.postText(enrolledFull).startsWith('😭 天塌了，我的近期 X 收益，竟然累计已经拿到 $1,240 了，这期蓝V曝光 12.5万，下一笔内容奖励预估还有 $180。'));
-    tplsEnrolledZh.forEach((tpl) => checkTemplate(tpl, '蓝V大神', false));
+    tplsEnrolledZh.forEach((tpl) => checkTemplate(tpl, 'xdata', false));
 
     // orderTemplates 排序：无记忆或未知 ID 保持默认顺序；有最近使用记录时置顶并标记 recent: true
     const ordNone = Share.orderTemplates(tplsEnrolledZh, null);
@@ -845,16 +798,16 @@ test('share.postTemplates / postText 多组模板先站在用户视角晒数据�
       { enrolled: true, total: null, periodVerified: null, nextEst: null },
     ];
     for (const d of enrolledPartials) {
-      Share.postTemplates(d).forEach((tpl) => checkTemplate(tpl, '蓝V大神', false));
+      Share.postTemplates(d).forEach((tpl) => checkTemplate(tpl, 'xdata', false));
     }
 
     V.setLang('en');
     const tplsEnrolledEn = Share.postTemplates(enrolledFull);
     assert.deepEqual(tplsEnrolledEn.map((t) => t.id), allIds);
     assert.equal(Share.postText(enrolledFull), Share.postText(enrolledFull, 'shock'));
-    tplsEnrolledEn.forEach((tpl) => checkTemplate(tpl, 'XGuru', true));
+    tplsEnrolledEn.forEach((tpl) => checkTemplate(tpl, 'xdata', true));
     for (const d of enrolledPartials) {
-      Share.postTemplates(d).forEach((tpl) => checkTemplate(tpl, 'XGuru', true));
+      Share.postTemplates(d).forEach((tpl) => checkTemplate(tpl, 'xdata', true));
     }
 
     V.setLang('zh');
@@ -868,7 +821,7 @@ test('share.postTemplates / postText 多组模板先站在用户视角晒数据�
     assert.deepEqual(tplsUnZh.map((t) => t.id), allIds);
     assert.ok(Share.postText(unEnrolledShowProg).startsWith('😭 天塌了，我近 7 天的 X 蓝V曝光竟然涨了 4.8万，内容奖励门槛已经完成 64% 了。'));
     tplsUnZh.forEach((tpl) => {
-      checkTemplate(tpl, '蓝V大神', false);
+      checkTemplate(tpl, 'xdata', false);
       assert.ok(tpl.text.includes('64%'));
     });
 
@@ -879,7 +832,7 @@ test('share.postTemplates / postText 多组模板先站在用户视角晒数据�
       progress: { impressions: { pct: 0.64 } },
     };
     Share.postTemplates(unEnrolledHideProg).forEach((tpl) => {
-      checkTemplate(tpl, '蓝V大神', false);
+      checkTemplate(tpl, 'xdata', false);
       assert.ok(!tpl.text.includes('64%'));
     });
 
@@ -889,18 +842,18 @@ test('share.postTemplates / postText 多组模板先站在用户视角晒数据�
       showProgress: false,
       progress: null,
     };
-    Share.postTemplates(unEnrolledEmpty).forEach((tpl) => checkTemplate(tpl, '蓝V大神', false));
+    Share.postTemplates(unEnrolledEmpty).forEach((tpl) => checkTemplate(tpl, 'xdata', false));
 
     V.setLang('en');
     Share.postTemplates(unEnrolledShowProg).forEach((tpl) => {
-      checkTemplate(tpl, 'XGuru', true);
+      checkTemplate(tpl, 'xdata', true);
       assert.ok(tpl.text.includes('64%'));
     });
     Share.postTemplates(unEnrolledHideProg).forEach((tpl) => {
-      checkTemplate(tpl, 'XGuru', true);
+      checkTemplate(tpl, 'xdata', true);
       assert.ok(!tpl.text.includes('64%'));
     });
-    Share.postTemplates(unEnrolledEmpty).forEach((tpl) => checkTemplate(tpl, 'XGuru', true));
+    Share.postTemplates(unEnrolledEmpty).forEach((tpl) => checkTemplate(tpl, 'xdata', true));
 
     // 校验 8 个情绪图标资源文件存在且已在 manifest.json 的 web_accessible_resources 注册
     const rootDir = path.resolve(__dirname, '..');
@@ -1036,7 +989,7 @@ test('非蓝V付费墙检测、方案2三步顺序与未开通蓝V专属状态�
 
   const now = Date.parse('2026-12-09T12:00:00Z');
   const fresh = S.emptyAccount('SkillU');
-  const onboardZh = V.render(V.buildModel(fresh, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now), { onboardModal: true });
+  const onboardZh = V.render(V.buildModel(fresh, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now), { collapsed: false });
   assert.ok(onboardZh.indexOf(V.LINKS.rewards) < onboardZh.indexOf(V.LINKS.analytics));
   assert.ok(onboardZh.indexOf(V.LINKS.analytics) < onboardZh.indexOf(V.LINKS.content));
   assert.ok(onboardZh.includes('适用于已开通 X 蓝V（Premium）的账号'));
@@ -1124,7 +1077,7 @@ test('收益页第 1 步直接识别未开通蓝V图标并跳过第 2/3 步引�
   assert.equal(withData.analyticsLocked, false);
 });
 
-test('直接发布的 X 文章补全标题，且标题未取到时不显示「平均 0 字」', () => {
+test('直接发布的 X 文章补全标题', () => {
   const now = Date.parse('2026-12-09T12:00:00Z');
   const contentJson = {
     data: {
@@ -1242,11 +1195,6 @@ test('直接发布的 X 文章补全标题，且标题未取到时不显示「�
   const htmlZh = V.render(V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { tab: 'article', lang: 'zh' }), now), { collapsed: false });
   assert.ok(htmlZh.includes('深度好文第一篇'));
   assert.ok(htmlZh.includes('来自创作后台的文章标题'));
-  assert.ok(htmlZh.includes('标题平均'));
-  assert.ok(!htmlZh.includes('平均 0 字'));
-
-  const htmlEn = V.render(V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { tab: 'article', lang: 'en' }), now), { collapsed: false });
-  assert.ok(/avg \d+-char title/.test(htmlEn));
 });
 
 test('extractJetfuelStrings 与 parseOcrJetfuel 解析二进制收益数据（含中英文、未达标、长 varint 与 HTML 壳页拒识）', () => {
@@ -1884,32 +1832,6 @@ test('E.todayPostBreakdown、E.rangePostBreakdown 与 V.renderExposureModal 正�
   assert.ok(!/[\u4e00-\u9fa5]/.test(cleanEn), 'English exposure modal UI should not contain Chinese');
 });
 
-test('view.reviewUrl 优先使用正式商店 STORE_ID，不受本地开发版 chrome.runtime.id 影响', () => {
-  const prevChrome = global.chrome;
-  try {
-    global.chrome = { runtime: { id: 'efoalgdkmeegepciicoinkcpmblhbdfa' } };
-    const expected = 'https://chromewebstore.google.com/detail/pbnggceodeakkmobobkkghmcdcjcdolb/reviews';
-    assert.equal(V.STORE_ID, 'pbnggceodeakkmobobkkghmcdcjcdolb');
-    assert.equal(V.reviewUrl(), expected);
-
-    const now = Date.parse('2026-12-10T10:00:00Z');
-    let acct = S.emptyAccount('RateUser');
-    acct = S.mergeOcr(acct, { status: 'enrolled', total: 100, payouts: [], progress: [] }, now);
-    const m = V.buildModel(acct, S.DEFAULT_SETTINGS, now);
-
-    const mainHtml = V.render(m, { collapsed: false });
-    assert.ok(mainHtml.includes(`<a class="chip rate" href="${expected}"`), 'footer rate chip should use official STORE_ID');
-    assert.ok(!mainHtml.includes('efoalgdkmeegepciicoinkcpmblhbdfa'), 'footer rate chip should not use local dev runtime.id');
-
-    const settingsHtml = V.render(m, { collapsed: false, showSettings: true });
-    assert.ok(settingsHtml.includes(`<a class="rate-card" href="${expected}"`), 'settings rate card should use official STORE_ID');
-    assert.ok(!settingsHtml.includes('efoalgdkmeegepciicoinkcpmblhbdfa'), 'settings rate card should not use local dev runtime.id');
-  } finally {
-    if (prevChrome === undefined) delete global.chrome;
-    else global.chrome = prevChrome;
-  }
-});
-
 test('view.clampFloatingPos 保持悬浮面板在各尺寸视口与拖拽/展开后始终不顶出顶部或越界', () => {
   // 1. 桌面大屏保留默认坐标与有效保存坐标
   assert.deepEqual(
@@ -2022,26 +1944,24 @@ test('设置页不展示可编辑的认证曝光/粉丝门槛，且进度计算�
 
   const setZh = V.render(m, { collapsed: false, showSettings: true });
   assert.ok(setZh.includes('语言'));
-  assert.ok(!setZh.includes('data-set-bool="autoSync"'));
+  assert.ok(setZh.includes('data-set-bool="autoSync" checked'));
   assert.ok(!setZh.includes('data-set="syncIntervalMin"'));
-  assert.ok(!setZh.includes('自动同步'));
+  assert.ok(setZh.includes('自动同步看板数据'));
   assert.ok(setZh.includes('导出日志'));
   assert.ok(setZh.includes('class="set-cards"'));
   assert.ok(setZh.includes('仅含状态，不含隐私'));
-  assert.ok(setZh.includes('支持作者持续更新'));
   assert.ok(!setZh.includes('data-set="impressionTarget"'));
   assert.ok(!setZh.includes('data-set="followerTarget"'));
   assert.ok(!setZh.includes('认证曝光门槛'));
   assert.ok(!setZh.includes('认证粉丝门槛'));
 
   const setEn = V.render(V.buildModel(acct, Object.assign({}, staleSettings, { lang: 'en' }), now), { collapsed: false, showSettings: true });
-  assert.ok(!setEn.includes('data-set-bool="autoSync"'));
+  assert.ok(setEn.includes('data-set-bool="autoSync" checked'));
   assert.ok(!setEn.includes('data-set="syncIntervalMin"'));
   assert.ok(!setEn.includes('Auto sync'));
   assert.ok(!setEn.includes('Sync interval'));
   assert.ok(setEn.includes('class="set-cards"'));
   assert.ok(setEn.includes('No private data'));
-  assert.ok(setEn.includes('Support future updates'));
   assert.ok(!setEn.includes('data-set="impressionTarget"'));
   assert.ok(!setEn.includes('data-set="followerTarget"'));
   assert.ok(!setEn.includes('Verified views goal'));
@@ -2068,7 +1988,7 @@ test('自动同步默认启用且固定为 3 分钟间隔，兼容迁移旧配�
       },
     };
     const loaded = await S.loadSettings();
-    assert.equal(loaded.autoSync, true);
+    assert.equal(loaded.autoSync, false); // 用户关掉的自动同步会被保留
     assert.equal(loaded.syncIntervalMin, 3);
     assert.equal(loaded.range, 7);
   } finally {
@@ -2081,7 +2001,23 @@ test('自动同步默认启用且固定为 3 分钟间隔，兼容迁移旧配�
   assert.ok(emptyZh.includes('每 3 分钟自动同步'));
 
   const emptyEn = V.render(V.buildModel(S.emptyAccount('SyncUser'), Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now), { collapsed: false });
-  assert.ok(emptyEn.includes('sync every 3 min'));
+  assert.ok(emptyEn.includes('syncs every 3 min'));
+
+  // 关闭自动同步：引导文案改为手动刷新；「我的」页工具栏显示同步方式与「刷新数据」按钮，顶部不再有同步图标
+  const manualSettings = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', autoSync: false });
+  const manualEmpty = V.render(V.buildModel(S.emptyAccount('SyncUser'), manualSettings, now), { collapsed: false });
+  assert.ok(manualEmpty.includes('点「刷新数据」更新'));
+  const withData = S.mergeOverview(S.emptyAccount('SyncUser'), P.parseOverview(overviewFixture(10, () => 10000, () => 20000)), now);
+  const autoHtml = V.render(V.buildModel(withData, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now), { collapsed: false });
+  assert.ok(autoHtml.includes('曝光与收益 · 每 3 分钟自动同步'));
+  const manualHtml = V.render(V.buildModel(withData, manualSettings, now), { collapsed: false });
+  assert.ok(manualHtml.includes('曝光与收益 · 手动同步'));
+  assert.equal(manualHtml.split('data-act="sync-now"').length, 2);
+  assert.ok(manualHtml.indexOf('data-act="sync-now"') > manualHtml.indexOf('class="content"'));
+  const radarHtml = V.render(V.buildModel(withData, Object.assign({}, manualSettings, { panelTab: 'radar' }), now), { collapsed: false });
+  assert.ok(!radarHtml.includes('data-act="sync-now"'));
+  const enHtml = V.render(V.buildModel(withData, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', autoSync: false }), now), { collapsed: false, showSettings: true });
+  assert.ok(!/[\u4e00-\u9fa5]/.test(enHtml.replace(/简体中文/g, '')));
 });
 
 test('主面板顶部与分享数据模型展示总粉丝与蓝V粉丝（含中英文、设置页隐藏与空值隐藏）', () => {
@@ -2376,16 +2312,15 @@ test('收益柱状图在未满期时显示双层「已赚」填充与图例，�
   assert.ok(htmlFull.includes('下次预估'));
 });
 
-test('底栏「关注作者」左侧展示带 GitHub Logo 的开源入口及复刻/Star 提示（中英文）', () => {
+test('底栏展示带 GitHub Logo 的开源入口及复刻/Star 提示（中英文）', () => {
   const now = Date.parse('2026-12-11T04:20:00Z');
-  assert.equal(V.LINKS.github, 'https://github.com/mileson/xguru');
+  assert.equal(V.LINKS.github, 'https://github.com/otiscmd/xdata');
 
   const acct = S.emptyAccount('Mileson07');
   const htmlZh = V.render(V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now), { collapsed: false });
   const footZh = htmlZh.slice(htmlZh.indexOf('<div class="foot">'));
   const ghIdxZh = footZh.indexOf('class="chip gh"');
-  const authorIdxZh = footZh.indexOf(V.LINKS.author);
-  assert.ok(ghIdxZh > 0 && authorIdxZh > ghIdxZh, 'GitHub chip should appear before Follow Author in zh');
+  assert.ok(ghIdxZh > 0);
   assert.ok(footZh.includes(V.LINKS.github));
   assert.ok(footZh.includes('<svg'));
   assert.ok(footZh.includes('开源'));
@@ -2394,8 +2329,7 @@ test('底栏「关注作者」左侧展示带 GitHub Logo 的开源入口及复�
   const htmlEn = V.render(V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now), { collapsed: false });
   const footEn = htmlEn.slice(htmlEn.indexOf('<div class="foot">'));
   const ghIdxEn = footEn.indexOf('class="chip gh"');
-  const authorIdxEn = footEn.indexOf(V.LINKS.author);
-  assert.ok(ghIdxEn > 0 && authorIdxEn > ghIdxEn, 'GitHub chip should appear before Follow Author in en');
+  assert.ok(ghIdxEn > 0);
   assert.ok(footEn.includes(V.LINKS.github));
   assert.ok(footEn.includes('GitHub'));
   assert.ok(footEn.includes('fork') && footEn.includes('Star'));
@@ -2636,7 +2570,7 @@ test('今日与近 7 天曝光明细弹窗渲染分享按钮，并支持 collect
         assert.equal(parts.length, 2, `template ${tpl.id} should have 2 paragraphs`);
         assert.ok(!parts[0].includes(brand), `template ${tpl.id} paragraph 1 should not mention ${brand}`);
         assert.ok(parts[1].includes(brand), `template ${tpl.id} paragraph 2 should mention ${brand}`);
-        assert.ok(parts[1].includes('https://chromewebstore.google.com/detail/'));
+        assert.ok(parts[1].endsWith(V.LINKS.github));
         assert.ok(!tpl.text.includes('—'), `template ${tpl.id} should not contain em-dash`);
         assert.ok(!/undefined|NaN/.test(tpl.text), `template ${tpl.id} should not leak undefined/NaN`);
         const bodyNoUrl = tpl.text.slice(0, tpl.text.lastIndexOf('\n'));
@@ -2649,25 +2583,25 @@ test('今日与近 7 天曝光明细弹窗渲染分享按钮，并支持 collect
     };
 
     V.setLang('zh');
-    verifyTpls(expToday, '蓝V大神', false);
-    verifyTpls(exp7dDelta, '蓝V大神', false);
-    verifyTpls(Share.collectExposure(mNoChart, { scope: 'today', kind: 'all' }), '蓝V大神', false);
-    verifyTpls(Share.collectExposure(mNoChart, { scope: '7d', kind: 'all' }), '蓝V大神', false);
+    verifyTpls(expToday, 'xdata', false);
+    verifyTpls(exp7dDelta, 'xdata', false);
+    verifyTpls(Share.collectExposure(mNoChart, { scope: 'today', kind: 'all' }), 'xdata', false);
+    verifyTpls(Share.collectExposure(mNoChart, { scope: '7d', kind: 'all' }), 'xdata', false);
 
     V.setLang('en');
     const expTodayEn = Share.collectExposure(mEn, { scope: 'today', kind: 'all' });
     const exp7dEn = Share.collectExposure(mEn, { scope: '7d', mode: 'delta', kind: 'all', chartMetric: 'impV' });
-    verifyTpls(expTodayEn, 'XGuru', true);
-    verifyTpls(exp7dEn, 'XGuru', true);
+    verifyTpls(expTodayEn, 'xdata', true);
+    verifyTpls(exp7dEn, 'xdata', true);
     const mNoChartEn = Object.assign({}, mNoChart, { lang: 'en' });
-    verifyTpls(Share.collectExposure(mNoChartEn, { scope: 'today', kind: 'all' }), 'XGuru', true);
-    verifyTpls(Share.collectExposure(mNoChartEn, { scope: '7d', kind: 'all' }), 'XGuru', true);
+    verifyTpls(Share.collectExposure(mNoChartEn, { scope: 'today', kind: 'all' }), 'xdata', true);
+    verifyTpls(Share.collectExposure(mNoChartEn, { scope: '7d', kind: 'all' }), 'xdata', true);
   } finally {
     V.setLang('zh');
   }
 });
 
-test('net-tap.js 修复 mainReady 竞态（xguru:tap-ready 握手 + 空队列超时兜底）、x-web viewerProfile 脱敏提取与文章模板直重放', async () => {
+test('net-tap.js 修复 mainReady 竞态（xdata:tap-ready 握手 + 空队列超时兜底）、x-web viewerProfile 脱敏提取与文章模板直重放', async () => {
   const vm = require('node:vm');
   const netTapCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'page', 'net-tap.js'), 'utf8');
 
@@ -2692,9 +2626,9 @@ test('net-tap.js 修复 mainReady 竞态（xguru:tap-ready 握手 + 空队列超
       addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
       postMessage(msg, target) {
         posted.push({ msg, target });
-        // 如果测试模拟了 main.js 已先就绪并在收到 xguru:tap-ready 后立即回复 xguru:ready
-        if (opts.autoAckReady && msg && msg.source === 'xguru:tap-ready') {
-          for (const fn of listeners) fn({ source: fakeWin, data: { source: 'xguru:ready' } });
+        // 如果测试模拟了 main.js 已先就绪并在收到 xdata:tap-ready 后立即回复 xdata:ready
+        if (opts.autoAckReady && msg && msg.source === 'xdata:tap-ready') {
+          for (const fn of listeners) fn({ source: fakeWin, data: { source: 'xdata:ready' } });
         }
       },
       fetch: opts.fetchImpl || (async (url, init) => {
@@ -2751,12 +2685,12 @@ test('net-tap.js 修复 mainReady 竞态（xguru:tap-ready 握手 + 空队列超
     return { fakeWin, posted, listeners, timeouts, fetchCalls };
   };
 
-  // 1) main.js 比 net-tap.js 更早加载时，net-tap 主动发 xguru:tap-ready，收到 xguru:ready 后立即解锁转发并提取 x-web ViewerQuery
+  // 1) main.js 比 net-tap.js 更早加载时，net-tap 主动发 xdata:tap-ready，收到 xdata:ready 后立即解锁转发并提取 x-web ViewerQuery
   const s1 = createSandbox({ autoAckReady: true, hasWebpack: false });
-  assert.ok(s1.posted.some((p) => p.msg && p.msg.source === 'xguru:tap-ready'), 'should emit xguru:tap-ready');
+  assert.ok(s1.posted.some((p) => p.msg && p.msg.source === 'xdata:tap-ready'), 'should emit xdata:tap-ready');
   await s1.fakeWin.fetch('https://api.x.com/graphql/qid1/ViewerQuery', { method: 'GET' });
   await new Promise((r) => setTimeout(r, 10));
-  const viewerMsg = s1.posted.find((p) => p.msg && p.msg.source === 'xguru:capture' && p.msg.op === 'viewerProfile');
+  const viewerMsg = s1.posted.find((p) => p.msg && p.msg.source === 'xdata:capture' && p.msg.op === 'viewerProfile');
   assert.ok(viewerMsg, 'should immediately post viewerProfile after tap-ready handshake');
   const parsedViewer = JSON.parse(viewerMsg.msg.body);
   assert.deepEqual(parsedViewer, {
@@ -2767,7 +2701,7 @@ test('net-tap.js 修复 mainReady 竞态（xguru:tap-ready 握手 + 空队列超
   assert.ok(!viewerMsg.msg.body.includes('secret@example.com'));
   assert.ok(!viewerMsg.msg.body.includes('13800138000'));
 
-  // 2) 即使从未收到 xguru:ready 且前 2 秒 earlyQueue 为空，超时兜底仍须将 mainReady 置 true 并正常转发后续请求
+  // 2) 即使从未收到 xdata:ready 且前 2 秒 earlyQueue 为空，超时兜底仍须将 mainReady 置 true 并正常转发后续请求
   const s2 = createSandbox({
     autoAckReady: false,
     hasWebpack: false,
@@ -2783,7 +2717,7 @@ test('net-tap.js 修复 mainReady 竞态（xguru:tap-ready 握手 + 空队列超
   s2.timeouts[0].fn(); // 在 earlyQueue 为空时触发兜底定时器
   await s2.fakeWin.fetch('https://x.com/i/api/1.1/account/settings.json', { method: 'GET' });
   await new Promise((r) => setTimeout(r, 10));
-  const settingsAfterTimeout = s2.posted.find((p) => p.msg && p.msg.source === 'xguru:capture' && p.msg.op === 'accountSettings');
+  const settingsAfterTimeout = s2.posted.find((p) => p.msg && p.msg.source === 'xdata:capture' && p.msg.op === 'accountSettings');
   assert.ok(settingsAfterTimeout, 'capture after empty-queue timeout should flush immediately');
   assert.equal(JSON.parse(settingsAfterTimeout.msg.body).screen_name, 'linhan_dev');
 
@@ -2792,16 +2726,43 @@ test('net-tap.js 修复 mainReady 竞态（xguru:tap-ready 握手 + 空队列超
   for (const fn of s4.listeners) {
     await fn({
       source: s4.fakeWin,
-      data: { source: 'xguru:fetch-articles', userId: '12345', auth: 'Bearer tok', tpl: { url: 'https://api.x.com/graphql/qid2/UserArticlesTweets', method: 'GET', headers: {} } },
+      data: { source: 'xdata:fetch-articles', userId: '12345', auth: 'Bearer tok', tpl: { url: 'https://api.x.com/graphql/qid2/UserArticlesTweets', method: 'GET', headers: {} } },
     });
   }
-  const tplDone = s4.posted.find((p) => p.msg && p.msg.source === 'xguru:fetch-articles-done');
+  const tplDone = s4.posted.find((p) => p.msg && p.msg.source === 'xdata:fetch-articles-done');
   assert.ok(tplDone && tplDone.msg.ok === true, 'should replay captured tpl directly on x-web');
 
   const s5 = createSandbox({ autoAckReady: true, hasWebpack: false });
   for (const fn of s5.listeners) {
-    await fn({ source: s5.fakeWin, data: { source: 'xguru:fetch-articles', userId: '12345', auth: 'Bearer tok' } });
+    await fn({ source: s5.fakeWin, data: { source: 'xdata:fetch-articles', userId: '12345', auth: 'Bearer tok' } });
   }
-  const noOpDone = s5.posted.find((p) => p.msg && p.msg.source === 'xguru:fetch-articles-done');
+  const noOpDone = s5.posted.find((p) => p.msg && p.msg.source === 'xdata:fetch-articles-done');
   assert.ok(noOpDone && noOpDone.msg.ok === false && noOpDone.msg.reason === 'x_web_no_op');
+});
+
+test('收起后的摘要卡带刷新图标，点它只刷新数据不展开；同步中转圈并禁用', () => {
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  const a = S.mergeOverview(S.emptyAccount('MiniUser'), P.parseOverview(overviewFixture(10, () => 10000, () => 20000)), now);
+  for (const lang of ['zh', 'en']) {
+    const m = V.buildModel(a, Object.assign({}, S.DEFAULT_SETTINGS, { lang, autoSync: false }), now);
+    const html = V.render(m, { collapsed: true });
+    assert.ok(html.includes('class="mini"'));
+    assert.equal(html.split('data-act="sync-now"').length, 2);
+    assert.ok(html.indexOf('data-act="sync-now"') < html.indexOf('class="mini-open"'));
+    assert.ok(html.includes('class="mini-sync" data-act="sync-now"'));
+    if (lang === 'en') assert.ok(!/[\u4e00-\u9fa5]/.test(html));
+  }
+  const busy = V.render(V.buildModel(a, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now), { collapsed: true, syncing: true });
+  assert.ok(busy.includes('class="mini-sync spinning" data-act="sync-now" disabled'));
+  const locked = Object.assign(S.emptyAccount('MiniUser'), { analyticsLocked: true });
+  assert.ok(!V.render(V.buildModel(locked, Object.assign({}, S.DEFAULT_SETTINGS), now), { collapsed: true }).includes('data-act="sync-now"'));
+});
+
+test('曝光明细弹窗的 shadow root 在模块级声明，点「今日实时 / 近 7 天」卡片不再报 modalShadow 未定义', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'content', 'main.js'), 'utf8');
+  assert.ok(/\n  let modalShadow = null;/.test(main));
+  assert.ok(!main.includes('const modalShadow ='));
+  assert.ok(main.includes('rootShadow: modalShadow'));
 });

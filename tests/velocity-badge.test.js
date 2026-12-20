@@ -207,52 +207,13 @@ test('radar.parseCompactMetricCount 与 extractDomTweetMetrics 支持缩写解�
   assert.equal(R.extractDomTweetMetrics({ tweetContainer: noViewsContainer, linkInfo: { id: snowflakeId } }), null);
 });
 
-test('copilot.buildBreakdownPrompt 与 parseBreakdownResponse 结构化解析及非结构化兜底', () => {
-  const promptZh = C.buildBreakdownPrompt({
-    sourceTweet: { authorHandle: 'dotey', text: '把复杂工作流拆成 3 个动作，效率立刻翻倍。' },
-    insight: { views: 42000, velocityLabel: '14K/h', score: 86, engRate: 0.062, likes: 1200, retweets: 320, replies: 80, bookmarks: 600, attribution: '干货收藏型 · 藏赞比 50%' },
-    lang: 'zh',
-  });
-  assert.ok(promptZh.includes('@dotey'));
-  assert.ok(promptZh.includes('14K/h'));
-  assert.ok(promptZh.includes('[HOOK]'));
-  assert.ok(promptZh.includes('[REUSE]'));
-
-  const promptEn = C.buildBreakdownPrompt({
-    sourceTweet: { authorHandle: 'levelsio', text: 'Shipped a tiny feature in 2 hours and revenue jumped.' },
-    insight: { views: 88000, velocityLabel: '22K/h', score: 91, engRate: 0.045 },
-    lang: 'en',
-  });
-  assert.ok(promptEn.includes('@levelsio'));
-  assert.ok(promptEn.includes('22K/h'));
-  assert.ok(promptEn.includes('Output ONLY these 4 tagged blocks in English'));
-
-  const structured = C.parseBreakdownResponse([
-    '```text',
-    '[HOOK] 用“3 个动作翻倍”把抽象概念落成具体数字。',
-    '[WHY] 读者刚好卡在流程太重，高收藏印证了工具清单需求。',
-    '[FORMULA] 痛点一句话 + 3 步编号实操 + 可验证结果。',
-    '[REUSE] 写一个你最近把繁琐流程砍掉一半的真实操作，只列 3 个步骤和前后耗时对比。',
-    '```',
-  ].join('\n'));
-  assert.equal(structured.hook, '用“3 个动作翻倍”把抽象概念落成具体数字。');
-  assert.equal(structured.why, '读者刚好卡在流程太重，高收藏印证了工具清单需求。');
-  assert.equal(structured.formula, '痛点一句话 + 3 步编号实操 + 可验证结果。');
-  assert.equal(structured.reuse, '写一个你最近把繁琐流程砍掉一半的真实操作，只列 3 个步骤和前后耗时对比。');
-
-  const fallback = C.parseBreakdownResponse('这条推文靠反直觉结论和真实数字对比拿到了高转发。');
-  assert.equal(fallback.hook, '');
-  assert.equal(fallback.why, '这条推文靠反直觉结论和真实数字对比拿到了高转发。');
-  assert.equal(fallback.raw, '这条推文靠反直觉结论和真实数字对比拿到了高转发。');
-});
-
-test('store.DEFAULT_SETTINGS 默认开启推文流速徽章，且设置页渲染中英文独立开关', () => {
-  assert.equal(S.DEFAULT_SETTINGS.feedVelocityBadge, true);
+test('store.DEFAULT_SETTINGS 默认关闭推文流速徽章，且设置页渲染中英文独立开关', () => {
+  assert.equal(S.DEFAULT_SETTINGS.feedVelocityBadge, false);
 
   const now = Date.UTC(2026, 11, 11, 14, 0, 0);
   const acct = S.emptyAccount('Mileson07');
 
-  const htmlZhOn = V.render(V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now), { showSettings: true });
+  const htmlZhOn = V.render(V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', feedVelocityBadge: true }), now), { showSettings: true });
   const genStart = htmlZhOn.indexOf('data-set-pane="general"');
   const spiritStart = htmlZhOn.indexOf('data-set-pane="spirit"');
   const genPane = htmlZhOn.slice(genStart, spiritStart);
@@ -262,9 +223,9 @@ test('store.DEFAULT_SETTINGS 默认开启推文流速徽章，且设置页渲染
   assert.ok(genPane.includes('set-vel-mock'));
   assert.ok(genPane.includes('set-vel-live') && genPane.includes('2.8k/h'));
   assert.ok(genPane.includes('set-vel-tiers'));
-  assert.ok(genPane.includes('xguru-vm-sprout') && genPane.includes('&lt;1k/h'));
-  assert.ok(genPane.includes('xguru-vm-surging') && genPane.includes('1k–10k/h'));
-  assert.ok(genPane.includes('xguru-vm-viral') && genPane.includes('10k+/h'));
+  assert.ok(genPane.includes('xdata-vm-sprout') && genPane.includes('&lt;1k/h'));
+  assert.ok(genPane.includes('xdata-vm-surging') && genPane.includes('1k–10k/h'));
+  assert.ok(genPane.includes('xdata-vm-viral') && genPane.includes('10k+/h'));
   assert.ok(!/(示例|演示)/.test(genPane));
 
   const htmlZhOff = V.render(V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', feedVelocityBadge: false }), now), { showSettings: true });
@@ -278,9 +239,9 @@ test('store.DEFAULT_SETTINGS 默认开启推文流速徽章，且设置页渲染
   assert.ok(genEn.includes('set-vel-mock'));
   assert.ok(genEn.includes('set-vel-live') && genEn.includes('2.8k/h'));
   assert.ok(genEn.includes('set-vel-tiers'));
-  assert.ok(genEn.includes('xguru-vm-sprout') && genEn.includes('&lt;1k/h'));
-  assert.ok(genEn.includes('xguru-vm-surging') && genEn.includes('1k–10k/h'));
-  assert.ok(genEn.includes('xguru-vm-viral') && genEn.includes('10k+/h'));
+  assert.ok(genEn.includes('xdata-vm-sprout') && genEn.includes('&lt;1k/h'));
+  assert.ok(genEn.includes('xdata-vm-surging') && genEn.includes('1k–10k/h'));
+  assert.ok(genEn.includes('xdata-vm-viral') && genEn.includes('10k+/h'));
   assert.ok(!/[\u4e00-\u9fff]/.test(genEn.replace(/简体中文/g, '')));
 
   const stylesCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'content', 'styles.js'), 'utf8');
@@ -289,13 +250,13 @@ test('store.DEFAULT_SETTINGS 默认开启推文流速徽章，且设置页渲染
   assert.ok(stylesCode.includes('.set-gen-toggles:has(input[data-set-bool="feedVelocityBadge"]:not(:checked)) .set-vel-live'));
 });
 
-test('view 渲染三档小精灵流速徽章、悬停迷你仪表盘与爆款拆解弹窗', () => {
+test('view 渲染三档小精灵流速徽章、悬停迷你仪表盘（无拆解入口）', () => {
   const now = Date.UTC(2026, 11, 11, 16, 0, 0);
   for (const tier of ['sprout', 'surging', 'viral']) {
     assert.ok(V.VELOCITY_MASCOT_SVGS[tier], `missing mascot SVG for ${tier}`);
     assert.ok(!V.VELOCITY_MASCOT_SVGS[tier].includes('<linearGradient'), `${tier} mascot should not embed duplicate gradient IDs`);
     const badgeHtml = V.renderVelocityBadgeInner({ tier, velocityLabel: '2.4K/h' });
-    assert.ok(badgeHtml.includes(`xguru-vm-${tier}`));
+    assert.ok(badgeHtml.includes(`xdata-vm-${tier}`));
     assert.ok(badgeHtml.includes('2.4K/h'));
   }
   assert.ok(V.VELOCITY_MASCOT_SVGS.sprout.includes('#4ade80') && V.VELOCITY_MASCOT_SVGS.sprout.includes('#16a34a'));
@@ -317,15 +278,14 @@ test('view 渲染三档小精灵流速徽章、悬停迷你仪表盘与爆款拆
   assert.ok(popZh.includes('12k/h'));
   assert.ok(popZh.includes('核爆级'));
   assert.ok(popZh.includes('爆款势能'));
-  assert.ok(popZh.includes('data-act="vel-breakdown"'));
-  assert.ok(popZh.includes('拆解这条'));
+  assert.ok(!popZh.includes('vel-breakdown') && !popZh.includes('拆解这条'));
   assert.ok(!/(演示数据|测试数据|模拟数据|仅供展示)/.test(popZh));
 
   const insightEn = R.buildVelocityInsight(tweet, now, 'en');
   const popEn = V.renderVelocityPopover(tweet, insightEn, 'en');
   assert.ok(popEn.includes('Viral'));
   assert.ok(popEn.includes('Viral Score'));
-  assert.ok(popEn.includes('Breakdown'));
+  assert.ok(!popEn.includes('Breakdown'));
   assert.ok(!/[\u4e00-\u9fff]/.test(popEn));
 
   // 悬停窗发布时间分段展示：<10s 刚刚 / <60s 秒前 / <1h 分钟前 / <24h 小时前（带精确悬浮时间），>=24h 直接展示年月日时分秒
@@ -350,10 +310,10 @@ test('view 渲染三档小精灵流速徽章、悬停迷你仪表盘与爆款拆
     const pEn = V.renderVelocityPopover(tSample, Object.assign({}, insightEn, { createdAt, ageMs: tc.ageMs }), 'en');
     if (tc.rel) {
       assert.ok(pZh.includes(`data-tip="${full}"`), `zh missing data-tip for ageMs=${tc.ageMs}`);
-      assert.ok(pZh.includes('xguru-vp-time-wrap is-rel'));
+      assert.ok(pZh.includes('xdata-vp-time-wrap is-rel'));
       assert.ok(pZh.includes(`>${tc.zh}<`), `zh expected ${tc.zh}`);
       assert.ok(pEn.includes(`data-tip="${full}"`), `en missing data-tip for ageMs=${tc.ageMs}`);
-      assert.ok(pEn.includes('xguru-vp-time-wrap is-rel'));
+      assert.ok(pEn.includes('xdata-vp-time-wrap is-rel'));
       assert.ok(pEn.includes(`>${tc.en}<`), `en expected ${tc.en}`);
     } else {
       assert.ok(!pZh.includes('is-rel') && !pZh.includes('data-tip='));
@@ -366,117 +326,13 @@ test('view 渲染三档小精灵流速徽章、悬停迷你仪表盘与爆款拆
 
   const acct = S.emptyAccount('Mileson07');
   const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now);
-
-  // 加载态（小精灵施法）
-  const bdLoading = V.renderCopilotBubble(mZh, {
-    copilot: {
-      open: true,
-      mode: 'breakdown',
-      loading: true,
-      source: { id: '555', authorHandle: 'op7418', text: '测试正文', sourceType: 'timeline' },
-      insight: insightZh,
-    },
-  });
-  assert.ok(bdLoading.includes('is-casting'));
-  assert.ok(bdLoading.includes('爆款拆解 · @op7418'));
-  assert.ok(bdLoading.includes('小精灵正在拆解爆款结构'));
-
-  // 错误态
-  const bdErr = V.renderCopilotBubble(mZh, {
-    copilot: {
-      open: true,
-      mode: 'breakdown',
-      loading: false,
-      error: 'Grok 超时',
-      needWarmup: true,
-      source: { id: '555', authorHandle: 'op7418', text: '正文', sourceType: 'timeline' },
-      insight: insightZh,
-    },
-  });
-  assert.ok(bdErr.includes('Grok 超时'));
-  assert.ok(bdErr.includes('data-act="copilot-breakdown-regen"'));
-  assert.ok(bdErr.includes('https://x.com/i/grok'));
-
-  // 拆解完成态（中英文）
-  const bdDoneZh = V.renderCopilotBubble(mZh, {
-    copilot: {
-      open: true,
-      mode: 'breakdown',
-      loading: false,
-      source: { id: '555', authorHandle: 'op7418', text: '实测 AI 自动化提效 3 倍', sourceType: 'timeline' },
-      insight: insightZh,
-      breakdown: {
-        hook: '用具体倍数开头抓注意力',
-        why: '踩中提效刚需与可复用步骤',
-        formula: '数字结果 + 3 步实操 + 避坑',
-        reuse: '写一个你本周省下 1 小时的具体工作流改进',
-      },
-    },
-  });
-  assert.ok(bdDoneZh.includes('开头钩子'));
-  assert.ok(bdDoneZh.includes('爆点归因'));
-  assert.ok(bdDoneZh.includes('结构公式'));
-  assert.ok(bdDoneZh.includes('可复用切入'));
-  assert.ok(bdDoneZh.includes('data-act="copilot-breakdown-copy"'));
-  assert.ok(bdDoneZh.includes('data-act="copilot-breakdown-to-draft"'));
-  assert.ok(bdDoneZh.includes('按这套路帮我写稿'));
-  assert.ok(bdDoneZh.includes('cp-bd-src'));
-  assert.ok(bdDoneZh.includes('cp-src-clamp'));
-  assert.ok(bdDoneZh.includes('cp-foot-sub-end'));
-  assert.ok(!bdDoneZh.includes('纯本地流速'));
-
-  const seedZh = C.buildBreakdownIdeaSeed({
-    hook: '两周四万刀收入开头',
-    why: '时间线+真实收入制造对标差',
-    formula: '大结果开头 -> 节点复盘 -> 归因收尾',
-    reuse: '换成你自己的产品上线 7 天真实复盘',
-  }, 'zh');
-  assert.ok(seedZh.includes('按这条爆款套路来写：'));
-  assert.ok(seedZh.includes('结构公式：大结果开头'));
-  assert.ok(seedZh.includes('开头钩子：两周四万刀收入开头'));
-  assert.ok(seedZh.includes('爆点归因：时间线+真实收入制造对标差'));
-  assert.ok(seedZh.includes('切入建议：换成你自己的产品上线 7 天真实复盘'));
-  assert.equal(C.buildBreakdownIdeaSeed({ raw: '备用拆解文本' }, 'zh'), '备用拆解文本');
-
-  const seedEn = C.buildBreakdownIdeaSeed({
-    hook: 'Time-saved hook',
-    why: 'Actionable steps',
-    formula: 'Result + 3 steps',
-    reuse: 'Apply to your workflow',
-  }, 'en');
-  assert.ok(seedEn.includes('Follow this viral formula:'));
-  assert.ok(seedEn.includes('- Formula: Result + 3 steps'));
-  assert.ok(seedEn.includes('- Angle: Apply to your workflow'));
-
-  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now);
-  const bdDoneEn = V.renderCopilotBubble(mEn, {
-    copilot: {
-      open: true,
-      mode: 'breakdown',
-      loading: false,
-      source: { id: '555', authorHandle: 'op7418', text: 'How I automated my workflow', sourceType: 'timeline' },
-      insight: insightEn,
-      breakdown: {
-        hook: 'Concrete time-saved hook',
-        why: 'Actionable steps drive saves',
-        formula: 'Result + 3 steps',
-        reuse: 'Share one manual task you automated this week',
-      },
-    },
-  });
-  assert.ok(bdDoneEn.includes('Viral Breakdown · @op7418'));
-  assert.ok(bdDoneEn.includes('Draft with this formula'));
-  assert.ok(!bdDoneEn.includes('Local velocity'));
-  assert.ok(!/[\u4e00-\u9fff]/.test(bdDoneEn));
-
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('C.buildBreakdownIdeaSeed'));
-  assert.ok(mainSrc.includes('.xguru-vp-time-wrap[data-tip]::after'));
+  assert.ok(mainSrc.includes('.xdata-vp-time-wrap[data-tip]::after'));
   assert.ok(mainSrc.includes('Date.now() - createdAt'));
   assert.ok(!mainSrc.includes('#16a34a, #ea580c 55%, #dc2626'));
-  assert.ok(mainSrc.includes('.xguru-vp-card.t-sprout .xguru-vp-bar i'));
-  assert.ok(mainSrc.includes('.xguru-vp-card.t-surging .xguru-vp-bar i'));
-  assert.ok(mainSrc.includes('.xguru-vp-card.t-viral .xguru-vp-bar i'));
+  assert.ok(mainSrc.includes('.xdata-vp-card.t-sprout .xdata-vp-bar i'));
+  assert.ok(mainSrc.includes('.xdata-vp-card.t-surging .xdata-vp-bar i'));
+  assert.ok(mainSrc.includes('.xdata-vp-card.t-viral .xdata-vp-bar i'));
 });
 
 test('net-tap.js 与 main.js 接线完整：新增时间线拦截且保留 TweetDetail 上下文通道，双开关完全解耦', async () => {
@@ -502,8 +358,8 @@ test('net-tap.js 与 main.js 接线完整：新增时间线拦截且保留 Tweet
     addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
     postMessage(msg) {
       posted.push(msg);
-      if (msg && msg.source === 'xguru:tap-ready') {
-        for (const fn of listeners) fn({ source: fakeWin, data: { source: 'xguru:ready' } });
+      if (msg && msg.source === 'xdata:tap-ready') {
+        for (const fn of listeners) fn({ source: fakeWin, data: { source: 'xdata:ready' } });
       }
     },
     fetch: async () => ({
@@ -537,9 +393,9 @@ test('net-tap.js 与 main.js 接线完整：新增时间线拦截且保留 Tweet
   await fakeWin.fetch('https://x.com/i/api/graphql/q3/TweetDetail', { method: 'GET' });
   await new Promise((r) => setTimeout(r, 15));
 
-  assert.ok(posted.some((m) => m && m.source === 'xguru:timeline-capture' && m.op === 'UserTweetsAndReplies'));
-  assert.ok(posted.some((m) => m && m.source === 'xguru:timeline-capture' && m.op === 'Bookmarks'));
-  assert.ok(posted.some((m) => m && m.source === 'xguru:tweet-ctx-capture' && m.op === 'TweetDetail'));
+  assert.ok(posted.some((m) => m && m.source === 'xdata:timeline-capture' && m.op === 'UserTweetsAndReplies'));
+  assert.ok(posted.some((m) => m && m.source === 'xdata:timeline-capture' && m.op === 'Bookmarks'));
+  assert.ok(posted.some((m) => m && m.source === 'xdata:tweet-ctx-capture' && m.op === 'TweetDetail'));
 
   // 2. main.js 关键接线：ingestTimeline 先 recordFeedMetrics 再判 handle/acct、双开关解耦、转写稿清除 isReply
   const ingestIdx = mainCode.indexOf('async function ingestTimeline(msg)');
@@ -549,9 +405,8 @@ test('net-tap.js 与 main.js 接线完整：新增时间线拦截且保留 Tweet
   assert.ok(recPos > 0 && acctGuardPos > recPos, 'recordFeedMetrics must run before handle/acct guard');
 
   assert.ok(mainCode.includes('function injectFeedDecorations()'));
-  assert.ok(mainCode.includes('settings.feedVelocityBadge === false'));
-  assert.ok(mainCode.includes('settings.copilotFeedBtn === false'));
-  assert.ok(mainCode.includes('cp.source = Object.assign({}, cp.source || {}, { isReply: false })'));
+  assert.ok(mainCode.includes('settings.feedVelocityBadge === true'));
+  assert.ok(mainCode.includes('settings.copilotFeedBtn === true'));
 
   // 3. 配色与无描边约束：对齐绿/橙/红三色、去描边、深色模式不使用高亮刺眼文字色
   const stylesCode = fs.readFileSync(path.join(rootDir, 'src', 'content', 'styles.js'), 'utf8');
@@ -566,19 +421,16 @@ test('net-tap.js 与 main.js 接线完整：新增时间线拦截且保留 Tweet
     assert.ok(!src.includes('#ffd24d'));
     assert.ok(!src.includes('#ff9472'));
   }
-  assert.ok(/\.xguru-vel-badge\s*\{[\s\S]*border:\s*0;/.test(mainCode));
-  assert.ok(/\.xguru-vel-badge\s*\{[\s\S]*font-family:\s*inherit;/.test(mainCode));
-  assert.ok(/\.xguru-vel-badge\s*\{[\s\S]*font-weight:\s*700;/.test(mainCode));
-  assert.ok(/\.xguru-vel-badge\s*\{[\s\S]*height:\s*20px;/.test(mainCode));
+  assert.ok(/\.xdata-vel-badge\s*\{[\s\S]*border:\s*0;/.test(mainCode));
+  assert.ok(/\.xdata-vel-badge\s*\{[\s\S]*font-family:\s*inherit;/.test(mainCode));
+  assert.ok(/\.xdata-vel-badge\s*\{[\s\S]*font-weight:\s*700;/.test(mainCode));
+  assert.ok(/\.xdata-vel-badge\s*\{[\s\S]*height:\s*20px;/.test(mainCode));
   assert.ok(/\.vel-pill\s*\{[\s\S]*border:\s*0;/.test(stylesCode));
   assert.ok(/\.vel-pill\s*\{[\s\S]*font-weight:\s*700;/.test(stylesCode));
   assert.ok(!stylesCode.includes('.wrap.dark .vel-calm'));
-  assert.ok(/\.cp-bd-pill\s*\{[\s\S]*border:\s*0;/.test(stylesCode));
-  assert.ok(/\.cp-bd-cards\s*\{[^}]*max-height:\s*calc\(100vh\s*-\s*230px\)/.test(stylesCode));
-  assert.ok(!/\.cp-bd-cards\s*\{[^}]*max-height:\s*300px/.test(stylesCode));
 });
 
-test('爆款套路转写稿支持必填创作选题：标准化、Prompt注入、缓存键、UI门禁与接线验证', async () => {
+test('自由写稿支持必填创作选题：标准化、Prompt注入、缓存键、UI门禁与接线验证', async () => {
   const rootDir = path.join(__dirname, '..');
 
   // 1. normalizeTopic 规范化空白与截断
@@ -638,7 +490,7 @@ test('爆款套路转写稿支持必填创作选题：标准化、Prompt注入�
   });
   assert.ok(!promptNoTopic.includes('【创作者本次要写的真实选题（必写核心主题）】'));
 
-  // 4. View 渲染门禁：fromBreakdown 空选题禁用开始写稿；填写后启用；普通信息流不渲染选题框
+  // 4. View 渲染门禁：自由写稿空选题禁用开始写稿；填写后启用；普通信息流不渲染选题框
   const now = Date.now();
   const acct = S.emptyAccount('me');
   const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now);
@@ -648,7 +500,7 @@ test('爆款套路转写稿支持必填创作选题：标准化、Prompt注入�
     copilot: {
       open: true,
       mode: 'post',
-      fromBreakdown: true,
+      freeWrite: true,
       topic: '',
       idea: '按这条爆款套路来写：\n- 结构公式：大结果开头',
       templateId: 'contrarian',
@@ -666,7 +518,7 @@ test('爆款套路转写稿支持必填创作选题：标准化、Prompt注入�
     copilot: {
       open: true,
       mode: 'post',
-      fromBreakdown: true,
+      freeWrite: true,
       topic: 'GPT-6.3 发布',
       idea: '按这条爆款套路来写：\n- 结构公式：大结果开头',
       templateId: 'contrarian',
@@ -682,7 +534,7 @@ test('爆款套路转写稿支持必填创作选题：标准化、Prompt注入�
     copilot: {
       open: true,
       mode: 'post',
-      fromBreakdown: true,
+      freeWrite: true,
       topic: 'GPT-6.3 真实对比',
       generatedTopic: 'GPT-6.3 发布',
       idea: '按这条爆款套路来写',
@@ -703,7 +555,7 @@ test('爆款套路转写稿支持必填创作选题：标准化、Prompt注入�
     copilot: {
       open: true,
       mode: 'post',
-      fromBreakdown: true,
+      freeWrite: true,
       topic: 'GPT-6.3 Launch',
       idea: 'Follow this viral formula',
       templateId: 'contrarian',
@@ -720,7 +572,7 @@ test('爆款套路转写稿支持必填创作选题：标准化、Prompt注入�
     copilot: {
       open: true,
       mode: 'post',
-      fromBreakdown: false,
+      freeWrite: false,
       idea: '',
       templateId: 'contrarian',
       source: Object.assign({ sourceType: 'timeline' }, sourceTweet),
@@ -731,7 +583,7 @@ test('爆款套路转写稿支持必填创作选题：标准化、Prompt注入�
 
   // 5. main.js 控制器关键接线检查
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('cp.fromBreakdown = true;'));
+  assert.ok(!/fromBreakdown|openBreakdownForSource|vel-breakdown/.test(mainSrc));
   assert.ok(mainSrc.includes("t.classList.contains('cp-topic-inp')"));
   assert.ok(mainSrc.includes("act === 'copilot-topic-clear'"));
   assert.ok(mainSrc.includes('topic: topicClean'));
@@ -925,5 +777,5 @@ test('引用原帖流速支持：提取 quotedStatusId、定位 x-web/经典引�
   assert.ok(mainSrc.includes('C.findQuotedTweetTargets'));
   assert.ok(mainSrc.includes('quotedStatusId'));
   assert.ok(mainSrc.includes('function findOwnVelocityBadge(target)'));
-  assert.ok(mainSrc.includes('xguru-in-quoted'));
+  assert.ok(mainSrc.includes('xdata-in-quoted'));
 });

@@ -5,7 +5,7 @@
  */
 (() => {
   'use strict';
-  if (window.__xguruXct) return;
+  if (window.__xdataXct) return;
 
   let buildingPromise = null;
   const FRAME_SEL = '[id^="loading-x-anim-"]';
@@ -13,7 +13,7 @@
 
   function getRuntime(chunks) {
     let runtime;
-    const tag = `xguru-xct-${crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)}`;
+    const tag = `xdata-xct-${crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)}`;
     const entry = [[tag], {}, (r) => { runtime = r; }];
     chunks.push(entry);
     const idx = chunks.indexOf(entry);
@@ -72,7 +72,7 @@
     const timer = setTimeout(() => controller.abort(), 15000);
     let homeHtml;
     try {
-      const fetchHome = window.__xguruOrigFetch || window.fetch;
+      const fetchHome = window.__xdataOrigFetch || window.fetch;
       const res = await fetchHome.call(window, 'https://x.com/', { credentials: 'include', signal: controller.signal });
       if (!res.ok) throw new Error(`xct: home fetch ${res.status}`);
       if (res.bodyUsed) homeHtml = await fetchHomeViaXhr();
@@ -110,7 +110,7 @@
     let pending;
     try {
       originals.forEach((n, i) => {
-        n.id = `xguru-saved-frame-${i}`;
+        n.id = `xdata-saved-frame-${i}`;
         n.removeAttribute('class');
       });
       (document.body || document.documentElement).appendChild(host);
@@ -149,5 +149,5 @@
     ensureReady().catch(() => {});
   }
 
-  window.__xguruXct = { generateTxId, ensureReady, reset, warmup };
+  window.__xdataXct = { generateTxId, ensureReady, reset, warmup };
 })();

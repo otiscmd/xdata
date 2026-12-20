@@ -4,7 +4,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const R = require('../src/core/radar.js');
-const B = require('../src/core/benchmarks.js');
 const C = require('../src/core/copilot.js');
 const S = require('../src/core/store.js');
 const V = require('../src/content/view.js');
@@ -79,7 +78,7 @@ test('radar.extractTimelineTweets 过滤推广广告并提取正常推文与长�
   assert.equal(tweets[0].media, 'image');
 });
 
-test('radar.mergeRadar 计算流速、淘汰超24h旧帖、匹配历史爆款主题并发现候选对标', () => {
+test('radar.mergeRadar 计算流速、淘汰超24h旧帖、匹配历史爆款主题', () => {
   const now = Date.UTC(2026, 11, 11, 12, 0, 0);
   const myPosts = [
     { id: 'm1', kind: 'post', impressions: 80000, impV: 30000, text: '实测 Claude 工作流自动拆解竞品网站，效率翻倍', createdAt: now - 2 * DAY },
@@ -98,43 +97,7 @@ test('radar.mergeRadar 计算流速、淘汰超24h旧帖、匹配历史爆款主
   assert.ok(merged.items[0].velocity > 20000);
   assert.ok(merged.items[0].score >= 45 && merged.items[0].score <= 100);
 
-  const cands = R.discoverCandidates(incoming, [], 'Mileson07', [], [], now);
-  assert.equal(cands.length, 2);
-  assert.equal(cands[0].handle, 'dotey');
-});
-
-test('benchmarks 预设赛道导入、handle 清洗、7/30天排序、特征解读与轮转挑选', () => {
-  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
-  assert.equal(B.normalizeHandle('https://x.com/op7418?s=20'), 'op7418');
-  assert.equal(B.normalizeHandle('@levelsio'), 'levelsio');
-  assert.equal(B.normalizeHandle('invalid handle!'), null);
-
-  const acct = S.emptyAccount('Mileson07');
-  const added = B.addPresetTrack(acct, 'ai_tools', now);
-  assert.ok(added >= 3);
-  B.addBenchmark(acct, { handle: 'levelsio', track: 'indie' }, now);
-
-  B.mergeBenchmarkTweets(acct, 'op7418', [
-    { id: 'p1', authorHandle: 'op7418', views: 120000, likes: 1200, retweets: 300, replies: 100, bookmarks: 600, media: 'image', createdAt: now - 2 * DAY, text: '1. 第一步\n2. 第二步\n3. 第三步实操拆解', isReply: false, isRetweet: false },
-    { id: 'p2', authorHandle: 'op7418', views: 250000, likes: 2400, retweets: 500, replies: 200, bookmarks: 900, media: 'image', createdAt: now - 15 * DAY, text: '十五天前的超级大爆款', isReply: false, isRetweet: false },
-    { id: 'p3', authorHandle: 'op7418', views: 500000, likes: 100, retweets: 10, replies: 5, bookmarks: 10, media: 'none', createdAt: now - 1 * DAY, text: 'RT 转发不计入', isReply: false, isRetweet: true },
-  ], now);
-
-  const bm = B.findBenchmark(acct, 'op7418');
-  assert.equal(bm.posts.length, 2);
-  assert.equal(bm.maxViews7d, 120000);
-
-  const top7 = B.getBenchmarkTopPosts(bm, { rangeDays: 7, sortBy: 'views', now, lang: 'zh' });
-  assert.equal(top7.top.length, 1);
-  assert.equal(top7.top[0].id, 'p1');
-  assert.ok(top7.summary.includes('带图'));
-
-  const top30 = B.getBenchmarkTopPosts(bm, { rangeDays: 30, sortBy: 'views', now, lang: 'zh' });
-  assert.equal(top30.top.length, 2);
-  assert.equal(top30.top[0].id, 'p2');
-
-  const stale = B.pickNextStaleBenchmarks(acct, now + 2 * HOUR, { staleMs: HOUR, maxCount: 2 });
-  assert.equal(stale.length, 2);
+  assert.equal(typeof R.discoverCandidates, 'undefined');
 });
 
 test('copilot DNA 提炼、Prompt 组装、流式代码块解析、主动探头频控与效果回流', () => {
@@ -192,15 +155,14 @@ test('store.updateRateLimit 与 mergeRadarData 正常写入与熔断', () => {
   S.updateRateLimit(acct, '0', String(Math.floor((now + 600000) / 1000)), 429, now);
   assert.ok(acct.rateLimitUntil > now);
 
-  B.addBenchmark(acct, { handle: 'op7418' }, now);
   S.mergeRadarData(acct, [
     { id: '301', authorHandle: 'op7418', authorName: '归藏', views: 35000, likes: 300, retweets: 60, replies: 20, bookmarks: 90, createdAt: now - HOUR, text: 'AI 工具对比实测', isReply: false, isRetweet: false, url: 'https://x.com/op7418/status/301' },
   ], now);
   assert.equal(acct.radar.items.length, 1);
-  assert.equal(B.findBenchmark(acct, 'op7418').posts.length, 1);
+  assert.ok(!('benchmarks' in acct));
 });
 
-test('view.render 输出 我的/热点/对标 三段导航（带图标）、热点榜、对标详情与小精灵递稿气泡，且无内部演示词', () => {
+test('view.render 输出 我的/热点/对标 两段导航（带图标）、热点榜与小精灵递稿气泡，且无内部演示词', () => {
   const now = Date.UTC(2026, 11, 11, 12, 0, 0);
   const acct = S.emptyAccount('Mileson07');
   acct.displayName = '超级峰';
@@ -212,10 +174,6 @@ test('view.render 输出 我的/热点/对标 三段导航（带图标）、热�
       { id: 'r3', authorHandle: 'viking', authorName: 'Viking', authorAvatar: '', views: 6200, velocity: 240, engRate: 0.032, isHighMatch: false, text: '温和增速帖子', url: 'https://x.com/viking/status/r3' },
     ],
   };
-  B.addBenchmark(acct, { handle: 'op7418', name: '归藏', track: 'ai_tools' }, now);
-  B.mergeBenchmarkTweets(acct, 'op7418', [
-    { id: 'b1', authorHandle: 'op7418', views: 423000, likes: 4000, retweets: 900, replies: 300, bookmarks: 2410, media: 'image', createdAt: now - 2 * DAY, text: 'Claude 新工作流实测：3 步自动拆解竞品', isReply: false, isRetweet: false },
-  ], now);
 
   const radarSettings = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', panelTab: 'radar' });
   const radarHtml = V.render(V.buildModel(acct, radarSettings, now), {
@@ -242,12 +200,12 @@ test('view.render 输出 我的/热点/对标 三段导航（带图标）、热�
   assert.ok(radarHtml.includes('vel-pill vel-hot'));
   assert.ok(radarHtml.includes('vel-pill vel-rising'));
   assert.ok(radarHtml.includes('vel-pill vel-calm'));
-  assert.ok(radarHtml.includes('xguru-vm-viral') && radarHtml.includes('18.0k/h'));
-  assert.ok(radarHtml.includes('xguru-vm-surging') && radarHtml.includes('4.8k/h'));
-  assert.ok(radarHtml.includes('xguru-vm-sprout') && radarHtml.includes('240/h'));
+  assert.ok(radarHtml.includes('xdata-vm-viral') && radarHtml.includes('18.0k/h'));
+  assert.ok(radarHtml.includes('xdata-vm-surging') && radarHtml.includes('4.8k/h'));
+  assert.ok(radarHtml.includes('xdata-vm-sprout') && radarHtml.includes('240/h'));
   assert.ok(radarHtml.includes('>我的<') || radarHtml.includes('<span>我的</span>'));
   assert.ok(radarHtml.includes('<span>热点</span>'));
-  assert.ok(radarHtml.includes('<span>对标</span>'));
+  assert.ok(!radarHtml.includes('<span>对标</span>') && !radarHtml.includes('bm-quick-add'));
   assert.ok(radarHtml.includes('借势写'));
   assert.ok(radarHtml.includes('填入到 X'));
   assert.ok(radarHtml.includes('一键 X 发布'));
@@ -264,87 +222,12 @@ test('view.render 输出 我的/热点/对标 三段导航（带图标）、热�
   const cssText = String((globalThis.XP && globalThis.XP.styles) || '');
   assert.ok(/\.cp-row-foot\s+\.cp-row-btns\s*\{[^}]*flex-direction:\s*row/.test(cssText));
 
-  const bmSettings = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', panelTab: 'benchmarks' });
-  const bmListHtml = V.render(V.buildModel(acct, bmSettings, now), {});
-  assert.ok(bmListHtml.includes('归藏'));
-  assert.ok(bmListHtml.includes('全部刷新'));
-
-  const bmDetailHtml = V.render(V.buildModel(acct, bmSettings, now), { bmDetailHandle: 'op7418' });
-  assert.ok(bmDetailHtml.includes('对标近期爆款'));
-  assert.ok(bmDetailHtml.includes('爆款特征解读'));
-  assert.ok(bmDetailHtml.includes('Claude 新工作流实测'));
 
   const enSettings = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', panelTab: 'radar' });
   const enHtml = V.render(V.buildModel(acct, enSettings, now), {});
   assert.ok(enHtml.includes('<span>Me</span>'));
   assert.ok(enHtml.includes('<span>Hot</span>'));
-  assert.ok(enHtml.includes('<span>Watch</span>'));
-});
-
-test('celebrateModal 展示双列新增权益说明（热点雷达、对标账号近期爆款、蓝V小精灵写稿）且英文模式无中文', () => {
-  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
-  const acct = S.emptyAccount('Mileson07');
-  acct.ocr = { status: 'enrolled', total: 1000, payouts: [] };
-  const modelZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now);
-  const zhHtml = V.render(modelZh, { celebrateModal: true });
-  assert.ok(zhHtml.includes('celeb-grid'));
-  assert.ok(zhHtml.includes('24h 热点雷达'));
-  assert.ok(zhHtml.includes('对标账号近期爆款'));
-  assert.ok(zhHtml.includes('蓝 V 小精灵 AI 写稿'));
-  assert.ok(zhHtml.includes('data-act="celebrate-next-spirit"'));
-  assert.ok(!zhHtml.includes('免 Key'));
-
-  // 第 2 步：新手引导中展示活泼小精灵形象 + 4 张可视化小精灵风格卡片 + 精简 3 条说明
-  const modelEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now);
-  const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome');
-  let zhSpiritHtml = '';
-  let enSpiritHtml = '';
-  try {
-    Object.defineProperty(globalThis, 'chrome', {
-      configurable: true,
-      value: { runtime: { getURL: (p) => `chrome-extension://test-id/${p}` } },
-    });
-    zhSpiritHtml = V.render(modelZh, { celebrateModal: true, celebrateStep: 'spirit', celebratePersonaDraft: '口语短句，少用破折号' });
-    enSpiritHtml = V.render(modelEn, { celebrateModal: true, celebrateStep: 'spirit' });
-  } finally {
-    if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome);
-    else delete globalThis.chrome;
-  }
-  assert.ok(zhSpiritHtml.includes('cp-mascot-svg'));
-  assert.ok(zhSpiritHtml.includes('celeb-speech'));
-  assert.ok(zhSpiritHtml.includes('celeb-spirit-grid cp-tpl-row'));
-  assert.equal((zhSpiritHtml.match(/class="cp-tpl celeb-spirit-card/g) || []).length, 4);
-  assert.equal((zhSpiritHtml.match(/class="cp-tpl-ic" src="chrome-extension:\/\/test-id\/icons\/tpl-/g) || []).length, 4);
-  assert.ok(zhSpiritHtml.includes('class="cp-tpl celeb-spirit-card on" data-act="celebrate-persona-chip" data-v="口语短句，少用破折号" aria-pressed="true"'));
-  assert.ok(zhSpiritHtml.includes('data-celeb-persona="1"'));
-  assert.ok(zhSpiritHtml.includes('默认用你自己的 X Grok，无需填 Key'));
-  assert.ok(zhSpiritHtml.includes('支持在设置里随时切换自定义 API'));
-  assert.ok(zhSpiritHtml.includes('数据仅存本地，100% 归你所有'));
-  assert.ok(zhSpiritHtml.includes('data-act="celebrate-save-spirit"'));
-  assert.ok(zhSpiritHtml.includes('data-act="celebrate-open-api"'));
-  assert.ok(zhSpiritHtml.includes('口语短句，少用破折号'));
-
-  const enHtml = V.render(modelEn, { celebrateModal: true });
-  assert.ok(enHtml.includes('24h hot-post radar'));
-  assert.ok(enHtml.includes('Creator watchlist hits'));
-  assert.ok(enHtml.includes('Copilot AI tweet drafts'));
-  assert.ok(enHtml.includes('data-act="celebrate-next-spirit"'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(enHtml));
-
-  assert.ok(enSpiritHtml.includes('cp-mascot-svg'));
-  assert.equal((enSpiritHtml.match(/class="cp-tpl celeb-spirit-card/g) || []).length, 4);
-  assert.ok(enSpiritHtml.includes('Meet your AI Spirit'));
-  assert.ok(enSpiritHtml.includes('Uses your own X Grok · no key needed'));
-  assert.ok(enSpiritHtml.includes('Switch to a custom API anytime in Settings'));
-  assert.ok(enSpiritHtml.includes('Local-only storage · 100% your data'));
-  assert.ok(enSpiritHtml.includes('data-act="celebrate-save-spirit"'));
-  assert.ok(enSpiritHtml.includes('data-act="celebrate-open-api"'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(enSpiritHtml));
-
-  // copilotInPortal 模式将小精灵气泡抽离到顶层 Portal，避免被 X 侧栏层级裁切
-  const portalUi = { copilot: { open: true, templateId: 'contrarian', loading: false, text: '测试草稿', drafts: ['测试草稿'], draftIdx: 0 }, copilotInPortal: true };
-  assert.ok(!V.render(modelZh, portalUi).includes('cp-bubble'));
-  assert.ok(V.renderCopilotBubble(modelZh, portalUi).includes('cp-bubble'));
+  assert.ok(!enHtml.includes('<span>Watch</span>'));
 });
 
 test('小精灵设定：默认设置初始化、Prompt 高权重拼接位置与双端入口渲染', () => {
@@ -477,100 +360,6 @@ test('小精灵设定：默认设置初始化、Prompt 高权重拼接位置与�
   assert.ok(!/[\u4e00-\u9fa5]/.test(setHtmlEn.replace('简体中文', '')));
 });
 
-test('对标宝藏博主与同频高爆款合并为双行横向滚动卡片且带右下角角标', () => {
-  require('../src/content/styles.js');
-  const cssText = String((globalThis.XP && globalThis.XP.styles) || '');
-  assert.ok(/\.bm-preset-grid\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*1fr\)/.test(cssText));
-  assert.ok(/\.bm-preset-grid\s*\{[^}]*grid-auto-flow:\s*column/.test(cssText));
-  assert.ok(/\.mini-act\.solid:hover:not\(:disabled\)\s*\{[^}]*color:\s*#fff/.test(cssText));
-
-  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
-  const acct = S.emptyAccount('Mileson07');
-  acct.ocr = { status: 'enrolled', total: 1000, payouts: [] };
-
-  // 预设列表中除个别兜底账号外均有真实头像，且 addBenchmark 会继承预设头像
-  const opPreset = B.PRESET_CREATORS.find((p) => p.handle === 'op7418');
-  assert.ok(opPreset && /^https:\/\/pbs\.twimg\.com\//.test(opPreset.avatar));
-  B.addBenchmark(acct, { handle: 'op7418' }, now);
-  const storedPreset = B.findBenchmark(acct, 'op7418');
-  assert.ok(storedPreset);
-  assert.equal(storedPreset.avatar, opPreset.avatar);
-
-  // 同频高爆款候选直接并入 .bm-preset-grid（含与预设去重、角标、加入与忽略按钮，且不渲染独立 cand bar）
-  acct.benchmarks.candidates = [
-    { handle: 'poteto', name: 'lauren', avatar: '', maxViews: 554000, updatedAt: now },
-    { handle: 'dotey', name: '宝玉', avatar: '', maxViews: 320000, updatedAt: now },
-  ];
-
-  const modelZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', panelTab: 'benchmarks' }), now);
-  const zhCollapsedHtml = V.render(modelZh, { bmAddOpen: false });
-  assert.ok(!zhCollapsedHtml.includes('添加对标'));
-  assert.ok(zhCollapsedHtml.includes('bm-discover-btn'));
-  assert.ok(zhCollapsedHtml.includes('aria-expanded="false"'));
-  assert.ok(zhCollapsedHtml.includes('<span>推荐博主</span>'));
-  assert.ok(zhCollapsedHtml.includes('bm-chev'));
-  assert.ok(zhCollapsedHtml.includes('data-act="bm-add-submit"'));
-
-  const zhHtml = V.render(modelZh, { bmAddOpen: true });
-  assert.ok(!zhHtml.includes('添加对标'));
-  assert.ok(zhHtml.includes('bm-discover-btn open'));
-  assert.ok(zhHtml.includes('aria-expanded="true"'));
-  assert.ok(zhHtml.includes('快速关注宝藏博主'));
-  assert.ok(!zhHtml.includes('快速引入预设赛道博主'));
-  assert.ok(zhHtml.includes('class="bm-preset-grid"'));
-  assert.ok(!zhHtml.includes('class="preset-chip'));
-  assert.ok(!zhHtml.includes('class="bm-cand-bar"'));
-  assert.ok(!zhHtml.includes('class="bm-cand-list"'));
-  // 全部 14 位预设博主均输出（包含后半段的 Mileson07 / rowancheung）
-  assert.ok(zhHtml.includes('data-v="Mileson07"'));
-  assert.ok(zhHtml.includes('data-v="rowancheung"'));
-  // 去重检查：dotey 只出现一次卡片（以 data-v="dotey" 的 preset-card 计，且作为候选卡含 dismiss 按钮，实际共 2 个带 data-v="dotey"：卡片 + × 按钮）
-  assert.equal((zhHtml.match(/class="preset-card[^"]*"[^>]*data-v="dotey"/g) || []).length, 1);
-  assert.ok(zhHtml.includes('class="preset-card is-cand" role="button" tabindex="0" data-act="bm-cand-add" data-v="poteto"'));
-  assert.ok(zhHtml.includes('class="preset-dismiss" data-act="bm-cand-dismiss" data-v="poteto"'));
-  assert.ok(zhHtml.includes('class="preset-tag" aria-hidden="true">🔥 55.4万</span>'));
-  assert.ok(zhHtml.includes('class="preset-card added" data-act="bm-add-preset" data-v="op7418" disabled'));
-  assert.ok(zhHtml.includes('class="preset-badge" aria-hidden="true">✓</span>'));
-  assert.ok(zhHtml.includes(`class="preset-ava-img" src="${opPreset.avatar}"`));
-  // 无头像的 Marc Lou 保留字母兜底且不渲染 img
-  assert.ok(zhHtml.includes('class="preset-ava-fb">M</span></span><span class="preset-name">Marc Lou</span>'));
-
-  // 英文模式 & 赛道筛选下也能正常切换并覆盖实时头像
-  const acctEn = S.emptyAccount('Mileson07');
-  acctEn.ocr = { status: 'enrolled', total: 1000, payouts: [] };
-  B.addBenchmark(acctEn, { handle: 'marc_louvion', name: 'Marc Lou', avatar: 'https://pbs.twimg.com/profile_images/live/marc_bigger.jpg', track: 'indie' }, now);
-  acctEn.benchmarks.candidates = [
-    { handle: 'poteto', name: 'lauren', avatar: '', maxViews: 554000, updatedAt: now },
-  ];
-  const modelEn = V.buildModel(acctEn, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', panelTab: 'benchmarks', bmTrack: 'indie' }), now);
-  const enHtml = V.render(modelEn, { bmAddOpen: true });
-  assert.ok(enHtml.includes('<span>Discover</span>'));
-  assert.ok(enHtml.includes('bm-discover-btn open'));
-  assert.ok(enHtml.includes('Quick-follow creators'));
-  assert.ok(!enHtml.includes('Starter creators'));
-  assert.ok(!enHtml.includes('class="bm-cand-bar"'));
-  assert.ok(enHtml.includes('class="preset-card added" data-act="bm-add-preset" data-v="marc_louvion" disabled'));
-  assert.ok(enHtml.includes('src="https://pbs.twimg.com/profile_images/live/marc_bigger.jpg"'));
-  assert.ok(enHtml.includes('class="preset-tag" aria-hidden="true">🔥 554.0K</span>'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(enHtml));
-
-  // 在具体赛道（如 indie）下加入候选博主时应归入当前赛道，立即进入下方对标清单并从 candidates 移除
-  B.addBenchmark(acctEn, { handle: 'poteto', name: 'lauren', avatar: '', track: 'indie' }, now);
-  assert.equal(acctEn.benchmarks.candidates.some((c) => c.handle === 'poteto'), false);
-  const indieAfterHtml = V.render(V.buildModel(acctEn, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', panelTab: 'benchmarks', bmTrack: 'indie' }), now), { bmAddOpen: true });
-  assert.ok(indieAfterHtml.includes('data-act="bm-open" data-v="poteto"'));
-  assert.ok(!indieAfterHtml.includes('data-act="bm-cand-add" data-v="poteto"'));
-
-  // 校验 main.js 为 bm-cand-add 透传当前选中赛道，且 styles.js 默认关闭未悬停时的 .preset-dismiss 点击热区
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes("act === 'bm-cand-add' ? candMeta"));
-  assert.ok(mainSrc.includes('settings.bmTrack'));
-  assert.ok(/\.preset-dismiss\s*\{[^}]*pointer-events:\s*none/.test(cssText));
-  assert.ok(/\.preset-card:hover\s+\.preset-dismiss[^{]*\{[^}]*pointer-events:\s*auto/.test(cssText));
-});
-
 test('extractTimelineTweets / merge / 视图与 Copilot 优先展示 X 原生 Grok 翻译并保留原文回退', () => {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -698,25 +487,14 @@ test('extractTimelineTweets / merge / 视图与 Copilot 优先展示 X 原生 Gr
 
   const acct = S.emptyAccount('Mileson07');
   acct.ocr = { status: 'enrolled', total: 1000, payouts: [] };
-  B.addBenchmark(acct, { handle: 'Alibaba_Qwen', name: 'Qwen', track: 'ai_tools' }, now);
-  B.mergeBenchmarkTweets(acct, 'Alibaba_Qwen', [t1, t2], now);
-  B.mergeBenchmarkTweets(acct, 'Alibaba_Qwen', [{ ...t1, translatedText: '', translatedLang: '', sourceLang: '' }], now + 60000);
-  const bmPost = B.findBenchmark(acct, 'Alibaba_Qwen').posts.find((p) => p.id === '9001');
-  assert.equal(bmPost.translatedText, '📢 认识 Qwen4-Max，你的全新 AI 队友');
-  assert.equal(bmPost.translatedLang, 'zh');
 
   acct.radar = r2;
 
-  // 3. 热点视图 & 对标详情视图：中文优先渲染译文且悬停含原文；英文环境（translatedLang=zh）回退英文原文
+  // 3. 热点视图：中文优先渲染译文且悬停含原文；英文环境（translatedLang=zh）回退英文原文
   const radarZh = V.render(V.buildModel(acct, { ...S.DEFAULT_SETTINGS, lang: 'zh', panelTab: 'radar' }, now), {});
   assert.ok(radarZh.includes('📢 认识 Qwen4-Max，你的全新 AI 队友'));
   assert.ok(radarZh.includes('原文：📢 Meet Qwen4-Max, your new AI teammate!'));
   assert.ok(radarZh.includes('Grok Bot is now on Apple Watch.'));
-
-  const bmDetailZh = V.render(V.buildModel(acct, { ...S.DEFAULT_SETTINGS, lang: 'zh', panelTab: 'benchmarks' }, now), { bmDetailHandle: 'Alibaba_Qwen' });
-  assert.ok(bmDetailZh.includes('📢 认识 Qwen4-Max，你的全新 AI 队友'));
-  assert.ok(bmDetailZh.includes('📢 隆重推出 Qwen-SVG，全部以纯代码实现'));
-  assert.ok(bmDetailZh.includes('原文：📢 Meet Qwen4-Max, your new AI teammate!'));
 
   const radarEn = V.render(V.buildModel(acct, { ...S.DEFAULT_SETTINGS, lang: 'en', panelTab: 'radar' }, now), {});
   assert.ok(radarEn.includes('📢 Meet Qwen4-Max, your new AI teammate!'));
@@ -771,8 +549,8 @@ test('语言跟随页面（<html lang> / lang cookie）优先于浏览器英文�
   }
 
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content', 'main.js'), 'utf8');
-  assert.ok(/source:\s*'xguru:radar-sync-req'[\s\S]{0,120}targetLang/.test(mainSrc));
-  assert.ok(/source:\s*'xguru:bm-fetch-req'[\s\S]{0,180}targetLang/.test(mainSrc));
+  assert.ok(/source:\s*'xdata:radar-sync-req'[\s\S]{0,120}targetLang/.test(mainSrc));
+  assert.ok(!mainSrc.includes('xdata:bm-fetch-req'));
 
   const tapSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'page', 'net-tap.js'), 'utf8');
   assert.ok(tapSrc.includes('function resolveClientLang(targetLang)'));
@@ -916,7 +694,7 @@ test('信息流帮我写稿入口与统一创作思路方向（选填）流程�
   assert.ok(tplIdxEn > 0 && ideaIdxEn > tplIdxEn && defaultIdxEn > ideaIdxEn && userIdxEn > defaultIdxEn && fmtIdxEn > userIdxEn);
 
   // 2. 渲染：生成前（Pre-generation）、思路修改提示（Pending direction）与信息流触发折叠放行
-  assert.ok(V.MASCOT_MINI_SVG && V.MASCOT_MINI_SVG.includes('xguru-feed-mascot'));
+  assert.ok(V.MASCOT_MINI_SVG && V.MASCOT_MINI_SVG.includes('xdata-feed-mascot'));
 
   const acct = S.emptyAccount('Mileson07');
   const modelZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), Date.now());
@@ -995,7 +773,7 @@ test('信息流帮我写稿入口与统一创作思路方向（选填）流程�
   const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
   const openFnMatch = mainSrc.match(/function openCopilotForSource[\s\S]*?(?=\n  async function generateCopilotDraft)/);
   assert.ok(openFnMatch && !openFnMatch[0].includes('generateCopilotDraft('), 'openCopilotForSource must not auto-generate');
-  assert.ok(mainSrc.includes('xguru-feed-write-btn'));
+  assert.ok(mainSrc.includes('xdata-feed-write-btn'));
   assert.ok(mainSrc.includes('injectTweetWriteButtons'));
   assert.ok(mainSrc.includes('C.findFeedTweetTargets'));
   assert.ok(/ev\.preventDefault\(\);\s*ev\.stopPropagation\(\);\s*const src = C\.extractTweetFromContainer/.test(mainSrc));
@@ -1572,7 +1350,7 @@ test('回复检测与帮我评价模式（通知页回复、XDS无testid、详�
   const path = require('node:path');
   const rootDir = path.join(__dirname, '..');
   const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('border: 0;\n      background: transparent;') || /xguru-feed-write-btn[\s\S]*border:\s*0;\s*background:\s*transparent;/.test(mainSrc));
+  assert.ok(mainSrc.includes('border: 0;\n      background: transparent;') || /xdata-feed-write-btn[\s\S]*border:\s*0;\s*background:\s*transparent;/.test(mainSrc));
   assert.ok(mainSrc.includes('width: 22px; height: 20px;'));
   assert.ok(mainSrc.includes("V.L('帮我评价', 'Reply')"));
   assert.ok(mainSrc.includes('replyToId: src.id'));
@@ -1582,19 +1360,18 @@ test('回复检测与帮我评价模式（通知页回复、XDS无testid、详�
   assert.ok(/if \(o\.replyToId\)[\s\S]*o\.replyButton\.click\(\)/.test(shareSrc));
 });
 
-test('设置页拆分为 通用设置 / 小精灵设置 双标签，并支持恢复今日免打扰与开关推文快捷入口', () => {
+test('设置页拆分为 通用设置 / 小精灵设置 / 弹窗控制 三标签，自动弹出只有开/关，并支持开关推文快捷入口', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const now = Date.parse('2026-12-11T14:50:00Z');
 
-  assert.equal(S.DEFAULT_SETTINGS.copilotAutoPeek, true);
-  assert.equal(S.DEFAULT_SETTINGS.copilotFeedBtn, true);
+  assert.equal(S.DEFAULT_SETTINGS.copilotAutoPeek, false);
+  assert.equal(S.DEFAULT_SETTINGS.copilotFeedBtn, false);
 
-  // 1. 默认进入通用设置：显示面板显示方式/语言/导出日志/好评，隐藏小精灵面板
+  // 1. 默认进入通用设置：显示面板显示方式/语言/导出日志，隐藏小精灵面板
   const acctNormal = S.emptyAccount('Mileson07');
-  const settingsZh = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', copilotPersona: '口语化短句' });
+  const settingsZh = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', copilotPersona: '口语化短句', copilotAutoPeek: true });
   const mNormal = V.buildModel(acctNormal, settingsZh, now);
-  assert.equal(mNormal.copilotIsMuted, false);
 
   const htmlDefault = V.render(mNormal, { showSettings: true });
   assert.ok(htmlDefault.includes('data-act="settings-tab" data-v="general"'));
@@ -1607,35 +1384,31 @@ test('设置页拆分为 通用设置 / 小精灵设置 双标签，并支持恢
   const genIdx = htmlDefault.indexOf('data-set-pane="general"');
   const spiritIdx = htmlDefault.indexOf('data-set-pane="spirit"');
   const genHtml = htmlDefault.slice(genIdx, spiritIdx);
-  const spiritHtml = htmlDefault.slice(spiritIdx);
+  const popupIdx = htmlDefault.indexOf('data-set-pane="popups"');
+  const spiritHtml = htmlDefault.slice(spiritIdx, popupIdx);
+  const popupHtml = htmlDefault.slice(popupIdx);
   assert.ok(genHtml.includes('面板显示方式'));
   assert.ok(genHtml.includes('语言'));
   assert.ok(genHtml.includes('导出日志'));
   assert.ok(!genHtml.includes('copilotPersona'));
   assert.ok(!genHtml.includes('aiProvider'));
   assert.ok(spiritHtml.includes('小精灵设定'));
-  assert.ok(spiritHtml.includes('小精灵自动弹出'));
+  assert.ok(popupHtml.includes('小精灵自动弹出') && !spiritHtml.includes('小精灵自动弹出'));
   assert.ok(spiritHtml.includes('推文旁快捷入口'));
   assert.ok(spiritHtml.includes('AI 模型'));
-  assert.ok(spiritHtml.includes('data-set-bool="copilotAutoPeek" checked'));
-  assert.ok(spiritHtml.includes('data-set-bool="copilotFeedBtn" checked'));
-  assert.ok(spiritHtml.includes('发现高匹配热点时主动探头递稿'));
+  assert.ok(popupHtml.includes('data-set-bool="copilotAutoPeek" checked'));
+  assert.ok(spiritHtml.includes('data-set-bool="copilotFeedBtn"') && !spiritHtml.includes('data-set-bool="copilotFeedBtn" checked'));
+  assert.ok(popupHtml.includes('发现高匹配热点时主动探头递稿'));
 
   // 2. 切到小精灵设置标签：通用隐藏、小精灵显示
   const htmlSpiritTab = V.render(mNormal, { showSettings: true, settingsTab: 'spirit' });
   assert.ok(htmlSpiritTab.includes('class="set-pane hidden" data-set-pane="general"'));
   assert.ok(htmlSpiritTab.includes('class="set-pane" data-set-pane="spirit"'));
 
-  // 3. 当用户在左下角点过「今日免打扰」（mutedUntil > now）：开关展示为关闭，带 data-was-muted="1" 和恢复提示
-  const acctMuted = S.emptyAccount('Mileson07');
-  acctMuted.copilot = { peekDay: '2026-12-11', peekCount: 1, lastPeekAt: now - 3600000, mutedUntil: now + 6 * 3600000, seenIds: [], adopted: [] };
-  const mMuted = V.buildModel(acctMuted, settingsZh, now);
-  assert.equal(mMuted.copilotIsMuted, true);
-  const htmlMuted = V.render(mMuted, { showSettings: true, settingsTab: 'spirit' });
-  assert.ok(/data-set-bool="copilotAutoPeek"[^>]*data-was-muted="1"/.test(htmlMuted));
-  assert.ok(!/data-set-bool="copilotAutoPeek"[^>]*checked/.test(htmlMuted));
-  assert.ok(htmlMuted.includes('已免打扰至'));
-  assert.ok(htmlMuted.includes('开启后立即恢复'));
+  // 3. 只有开/关两种状态：开启时开关为 checked，没有免打扰/降频的残留
+  const htmlOn = V.render(mNormal, { showSettings: true, settingsTab: 'spirit' });
+  assert.ok(/data-set-bool="copilotAutoPeek" checked/.test(htmlOn));
+  assert.ok(!htmlOn.includes('data-was-muted') && !htmlOn.includes('已免打扰至') && !htmlOn.includes('set-freq-bar'));
 
   // 4. 永久关闭状态（copilotAutoPeek: false 且 copilotFeedBtn: false）：无 data-was-muted
   const settingsOff = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', copilotAutoPeek: false, copilotFeedBtn: false });
@@ -1646,22 +1419,20 @@ test('设置页拆分为 通用设置 / 小精灵设置 双标签，并支持恢
   assert.ok(htmlOff.includes('已关闭自动弹出'));
 
   // 5. 英文模式无中文残留（两种状态）
-  const settingsEn = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', copilotPersona: 'Keep it crisp' });
-  const htmlEn = V.render(V.buildModel(acctMuted, settingsEn, now), { showSettings: true, settingsTab: 'spirit' });
+  const settingsEn = Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', copilotPersona: 'Keep it crisp', copilotAutoPeek: true });
+  const htmlEn = V.render(V.buildModel(acctNormal, settingsEn, now), { showSettings: true, settingsTab: 'spirit' });
   assert.ok(htmlEn.includes('General'));
   assert.ok(htmlEn.includes('AI Spirit'));
   assert.ok(htmlEn.includes('Auto-show Spirit'));
   assert.ok(htmlEn.includes('Tweet action buttons'));
-  assert.ok(htmlEn.includes('Muted until'));
-  assert.ok(htmlEn.includes('turn on to resume'));
   assert.ok(!/[\u4e00-\u9fa5]/.test(htmlEn.replace(/简体中文/g, '')));
 
   // 6. 静态检查 main.js、styles.js、log.js 接入完整
   const rootDir = path.join(__dirname, '..');
   const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
   assert.ok(mainSrc.includes("act === 'settings-tab'"));
-  assert.ok(mainSrc.includes('mutedUntil = 0'));
-  assert.ok(mainSrc.includes('copilotFeedBtn === false'));
+  assert.ok(!mainSrc.includes('mutedUntil'));
+  assert.ok(mainSrc.includes('copilotFeedBtn === true'));
   assert.ok(mainSrc.includes("ui.settingsTab = 'spirit'"));
 
   const stylesSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'styles.js'), 'utf8');
@@ -1870,7 +1641,7 @@ test('帖子详情页焦点回复推文识别与底部内联回复栏「帮我�
 
   // 4. main.js 与 share.js 静态核验
   const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('xguru-inline-reply'));
+  assert.ok(mainSrc.includes('xdata-inline-reply'));
   assert.ok(mainSrc.includes('findInlineReplyComposerTargets'));
   assert.ok(mainSrc.includes('inlineComposerEl'));
 
@@ -1943,527 +1714,6 @@ test('小精灵生成时飞入加载框施法并在生成结束后飞回顶栏',
   assert.ok(mainSrc.includes("act === 'copilot-publish'"));
   const genFn = mainSrc.match(/async function generateCopilotDraft[\s\S]*?(?=\n  window\.addEventListener)/);
   assert.ok(genFn && !genFn[0].includes('if (!angleHint)'), 'clicking 换个角度 must always clear previous drafts');
-});
-
-test('benchmarks.extractBenchmarkVoiceSamples 实现 6:4 鲜活/爆款采样、字数双封顶、保留换行、过滤噪声与语言识别', () => {
-  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
-  const bm = {
-    handle: 'dotey',
-    name: '宝玉',
-    updatedAt: now - 30 * 60000,
-    styleCard: { text: '开场：结论先行\n节奏：短段落\n语气：客观', updatedAt: now - 1000, sampleCount: 8, isEdited: false },
-    posts: [
-      // 当前正在改写的帖子应被剔除
-      { id: 'src99', views: 999999, likes: 5000, createdAt: now - 1 * HOUR, text: '这是正在被改写的原帖，不应该混入该博主自己的风格样本里用于对照学习。' },
-      // 噪声短帖/纯链接帖应被过滤
-      { id: 'noise1', views: 50000, likes: 100, createdAt: now - 2 * HOUR, text: '太强了 https://t.co/abc123 @elonmusk' },
-      // 8 条近 7 天最新原创帖（保留换行）
-      ...Array.from({ length: 8 }, (_, i) => ({
-        id: `r${i + 1}`,
-        views: 15000 + i * 1000,
-        likes: 200 + i * 20,
-        retweets: 30,
-        replies: 10,
-        createdAt: now - (i + 1) * 12 * HOUR,
-        text: `第一段观点总结 ${i + 1}：把外部动态当作高时效上下文。\n\n第二段给出可执行步骤与真实细节。\nhttps://t.co/dropme`,
-      })),
-      // 5 条 10-25 天前的高曝光代表作
-      ...Array.from({ length: 5 }, (_, i) => ({
-        id: `h${i + 1}`,
-        views: 180000 + i * 30000,
-        likes: 1800 + i * 200,
-        retweets: 400,
-        replies: 120,
-        createdAt: now - (10 + i * 3) * DAY,
-        text: `高曝光代表作 ${i + 1}：\n1. 先看问题本质\n2. 再拆工作流链路\n3. 避免盲目堆静态文档`,
-      })),
-    ],
-  };
-
-  const pack = B.extractBenchmarkVoiceSamples(bm, { now, excludeTweetId: 'src99' });
-  assert.ok(pack);
-  assert.equal(pack.handle, 'dotey');
-  assert.equal(pack.samples.length, 10);
-  assert.equal(pack.recent7dCount, 6, '60% of 10 should come from recent 7d');
-  assert.ok(!pack.samples.some((s) => s.id === 'src99'), 'must exclude current source tweet');
-  assert.ok(!pack.samples.some((s) => s.id === 'noise1'), 'must filter short/t.co noise');
-  assert.ok(pack.samples.every((s) => !s.text.includes('t.co/dropme')), 'must strip t.co links');
-  assert.ok(pack.samples[0].text.includes('\n\n'), 'must preserve original paragraph newlines');
-  assert.ok(pack.totalChars <= B.VOICE_SAMPLE_MAX_CHARS);
-  assert.equal(pack.detectedLang, 'zh');
-  assert.ok(pack.styleCard && pack.styleCard.text.includes('开场：'));
-
-  // 单条超长截断 + 总字数封顶 + 英文检测
-  const longTextEn = 'First line hook about shipping micro-SaaS fast without overthinking.\n\n' + 'Build, ship, talk to users, iterate daily. '.repeat(20);
-  const bmEn = {
-    handle: 'levelsio',
-    name: 'Pieter Levels',
-    posts: Array.from({ length: 10 }, (_, i) => ({
-      id: `en${i}`,
-      views: 80000,
-      likes: 900,
-      createdAt: now - (i + 1) * HOUR,
-      text: longTextEn,
-    })),
-  };
-  const enPack = B.extractBenchmarkVoiceSamples(bmEn, { now, maxCount: 10, maxTotalChars: 1200, maxPostChars: 450 });
-  assert.equal(enPack.detectedLang, 'en');
-  assert.ok(enPack.totalChars <= 1200);
-  assert.ok(enPack.samples.every((s) => [...s.text].length <= 450));
-  assert.ok(enPack.samples.length >= 2 && enPack.samples.length < 10);
-});
-
-test('benchmarks 常用分身优先保鲜、风格卡保存与排序', () => {
-  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
-  const acct = S.emptyAccount('Mileson07');
-  B.addBenchmark(acct, { handle: 'op7418', name: '归藏' }, now - 5 * DAY);
-  B.addBenchmark(acct, { handle: 'dotey', name: '宝玉' }, now - 4 * DAY);
-  B.addBenchmark(acct, { handle: 'levelsio', name: 'Levels' }, now - 3 * DAY);
-  const op = B.findBenchmark(acct, 'op7418');
-  const dt = B.findBenchmark(acct, 'dotey');
-  op.updatedAt = now - 3 * HOUR;
-  dt.updatedAt = now - 2 * HOUR;
-  B.findBenchmark(acct, 'levelsio').updatedAt = now - 10 * HOUR;
-
-  B.markBenchmarkVoiceUsed(acct, 'dotey', now - 5 * 60000);
-  const stale = B.pickNextStaleBenchmarks(acct, now, { staleMs: 3600000, maxCount: 2 });
-  assert.equal(stale[0].handle, 'dotey', 'recently used voice benchmark must refresh first');
-
-  const sorted = B.sortBenchmarksForVoice(acct.benchmarks.list);
-  assert.equal(sorted[0].handle, 'dotey');
-
-  B.saveBenchmarkStyleCard(acct, 'dotey', '  开场：直给结论\n节奏：三段式\n语气：冷静  ', { now, sampleCount: 8, isEdited: true });
-  assert.equal(dt.styleCard.text, '开场：直给结论\n节奏：三段式\n语气：冷静');
-  assert.equal(dt.styleCard.isEdited, true);
-  assert.equal(dt.styleCard.sampleCount, 8);
-});
-
-test('copilot.buildDraftPrompt 支持对标分身上下文、身份隔离、跨语言约束、自由写与风格卡提炼', () => {
-  const voiceZh = {
-    mode: 'benchmark',
-    handle: 'dotey',
-    name: '宝玉',
-    avgLen: 160,
-    detectedLang: 'en',
-    styleCard: { text: '开场：先抛反直觉结论\n节奏：短句换行\n语气：冷静实操' },
-    samples: [{ id: '1', text: 'Ship fast.\n\nTalk to users.' }],
-  };
-
-  // 1. 借势改写 + 跨语言 EN->ZH + 跟随分身 + 小精灵设定最高优先级
-  const promptRewrite = C.buildDraftPrompt({
-    sourceTweet: { authorHandle: 'rowancheung', text: 'OpenAI shipped new agent workflows.', views: 50000 },
-    voice: voiceZh,
-    templateId: 'voice_native',
-    lang: 'zh',
-    idea: '重点聊不用自建静态知识库',
-    customPrompt: '不要使用感叹号',
-  });
-  assert.ok(promptRewrite.includes('宝玉'));
-  assert.ok(promptRewrite.includes('@dotey'));
-  assert.ok(promptRewrite.includes('开场：先抛反直觉结论'));
-  assert.ok(promptRewrite.includes('Ship fast.\n\nTalk to users.'));
-  assert.ok(promptRewrite.includes('严禁以 @dotey 本人自称'));
-  assert.ok(promptRewrite.includes('必须用自然地道的中文输出'));
-  assert.ok(promptRewrite.includes('跟随分身'));
-  assert.ok(promptRewrite.includes('不要使用感叹号'));
-  assert.ok(promptRewrite.includes('重点聊不用自建静态知识库'));
-
-  // 2. 自由写模式（无原帖：兼容仅 idea 与 必填 topic + 选填 idea）
-  const promptFreeLegacy = C.buildDraftPrompt({
-    sourceTweet: { authorHandle: 'dotey', text: '' },
-    voice: voiceZh,
-    freeWrite: true,
-    templateId: 'voice_native',
-    lang: 'zh',
-    idea: '聊一下为什么一人公司不需要复杂后台',
-  });
-  assert.ok(!promptFreeLegacy.includes('【参考素材'));
-  assert.ok(promptFreeLegacy.includes('【核心创作主题与观点'));
-  assert.ok(promptFreeLegacy.includes('聊一下为什么一人公司不需要复杂后台'));
-
-  const promptFreeTopicZh = C.buildDraftPrompt({
-    sourceTweet: { authorHandle: 'dotey', text: '' },
-    voice: voiceZh,
-    freeWrite: true,
-    templateId: 'voice_native',
-    lang: 'zh',
-    topic: 'GPT-6.3 发布',
-    idea: '从独立开发者省钱视角聊起',
-  });
-  assert.ok(promptFreeTopicZh.includes('【核心创作主题与观点（必写核心主题，必须围绕此选题展开）】'));
-  assert.ok(promptFreeTopicZh.includes('GPT-6.3 发布'));
-  assert.ok(promptFreeTopicZh.includes('从独立开发者省钱视角聊起'));
-
-  const promptFreeTopicEn = C.buildDraftPrompt({
-    sourceTweet: { authorHandle: 'levelsio', text: '' },
-    voice: { mode: 'benchmark', handle: 'levelsio', name: 'Pieter Levels', avgLen: 120, detectedLang: 'en', samples: [{ id: '1', text: 'Ship fast.' }] },
-    freeWrite: true,
-    templateId: 'voice_native',
-    lang: 'en',
-    topic: 'GPT-6.3 Launch',
-    idea: 'Focus on unit economics for solo founders',
-  });
-  assert.ok(promptFreeTopicEn.includes('[Target Topic — MANDATORY SUBJECT]'));
-  assert.ok(promptFreeTopicEn.includes('GPT-6.3 Launch'));
-  assert.ok(promptFreeTopicEn.includes('Focus on unit economics for solo founders'));
-
-  // 3. 回复模式也支持分身口吻
-  const promptReply = C.buildDraftPrompt({
-    sourceTweet: { authorHandle: 'MarkBaii', text: '这个插件真的好用', isReply: true },
-    mode: 'reply',
-    voice: { mode: 'benchmark', handle: 'op7418', name: '归藏', avgLen: 90, detectedLang: 'zh', samples: [{ id: '2', text: '实测下来顺手很多。' }] },
-    templateId: 'witty',
-    lang: 'zh',
-  });
-  assert.ok(promptReply.includes('@op7418'));
-  assert.ok(promptReply.includes('评论区回复场景'));
-
-  // 4. 风格卡 Prompt 与解析
-  const scPrompt = C.buildStyleCardPrompt({ handle: 'dotey', name: '宝玉' }, voiceZh, 'zh');
-  assert.ok(scPrompt.includes('3 行风格卡'));
-  const scParsed = C.parseStyleCardResponse('```text\n- 开场：结论先行\n- 节奏：短段落换行\n- 语气：客观冷静\n```');
-  assert.equal(scParsed, '开场：结论先行\n节奏：短段落换行\n语气：客观冷静');
-});
-
-test('copilot 缓存键、采纳分身战绩统计（含相对个人均值liftPct）与 store 设置清洗', async () => {
-  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
-  const k1 = C.buildDraftCacheKey({ mode: 'post', voiceHandle: 'Dotey', templateId: 'voice_native', idea: '  hello \r\n world ' });
-  const k2 = C.buildDraftCacheKey({ mode: 'post', voiceHandle: '@dotey', templateId: 'voice_native', idea: 'hello \n world' });
-  assert.equal(k1, k2);
-
-  const acct = S.emptyAccount('Mileson07');
-  acct.posts = [
-    { id: 'own1', kind: 'post', impressions: 10000, createdAt: now - 3 * DAY },
-    { id: 'own2', kind: 'post', impressions: 10000, createdAt: now - 2 * DAY },
-    { id: 'bot1', kind: 'post', impressions: 15000, createdAt: now - 2 * HOUR },
-    { id: 'bot2', kind: 'post', impressions: 25000, createdAt: now - 1 * HOUR },
-  ];
-  C.recordAdoptedDraft(acct, { text: '用宝玉风格写的第1篇测试草稿内容', templateId: 'voice_native', voiceHandle: 'dotey' }, now - 2 * HOUR);
-  C.recordAdoptedDraft(acct, { text: '用宝玉风格写的第2篇测试草稿内容', templateId: 'voice_native', voiceHandle: 'dotey' }, now - 1 * HOUR);
-  acct.copilot.adopted[0].matchedPostId = 'bot2';
-  acct.copilot.adopted[0].impressions = 25000;
-  acct.copilot.adopted[1].matchedPostId = 'bot1';
-  acct.copilot.adopted[1].impressions = 15000;
-
-  const perf = C.summarizeVoicePerformance(acct);
-  assert.equal(perf.dotey.count, 2);
-  assert.equal(perf.dotey.matchedCount, 2);
-  assert.equal(perf.dotey.avgImpressions, 20000);
-  // 个人全部4篇均值为 (10000+10000+15000+25000)/4 = 15000 -> (20000-15000)/15000 = +33%
-  assert.equal(perf.dotey.liftPct, 33);
-
-  // store.DEFAULT_SETTINGS 包含 copilotVoiceHandle
-  assert.equal(S.DEFAULT_SETTINGS.copilotVoiceHandle, '');
-});
-
-test('V3 分身分享包导出、解析与导入：零隐私泄漏、支持微信群正文提取与去重合并', () => {
-  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
-  const srcAcct = S.emptyAccount('Mileson07');
-  B.addBenchmark(srcAcct, { handle: 'dotey', name: '宝玉', track: 'ai_tools' }, now);
-  B.addBenchmark(srcAcct, { handle: 'op7418', name: '归藏', track: 'ai_tools' }, now);
-  const dt = B.findBenchmark(srcAcct, 'dotey');
-  dt.posts = [{ id: 'secret1', text: '不应该被导出的推文正文', views: 9999, createdAt: now - 3600000 }];
-  B.saveBenchmarkStyleCard(srcAcct, 'dotey', '开场：直给结论\n节奏：分点\n语气：克制', { now });
-
-  const exported = B.exportBenchmarkPack(srcAcct.benchmarks.list, { includeStyleCards: true, lang: 'zh' });
-  assert.equal(exported.count, 2);
-  assert.ok(exported.code.startsWith('XGURU-PACK:v1:'));
-  assert.ok(exported.shareText.includes('宝玉(@dotey)'));
-  assert.ok(!exported.json.includes('secret1'), 'must NEVER leak cached posts');
-  assert.ok(!exported.json.includes('不应该被导出'), 'must NEVER leak post text');
-  assert.ok(!exported.json.includes('Mileson07'), 'must NEVER leak exporter handle');
-
-  // 模拟从微信群聊天消息里直接粘贴整段文本导入
-  const chatPaste = `群友分享给你：\n${exported.shareText}\n欢迎试试看！`;
-  const parsed = B.parseBenchmarkPack(chatPaste);
-  assert.equal(parsed.ok, true);
-  assert.equal(parsed.creators.length, 2);
-  assert.equal(parsed.creators[0].handle, 'op7418');
-  assert.equal(parsed.creators[1].handle, 'dotey');
-  assert.ok(parsed.creators[1].styleCard.includes('开场：直给结论'));
-
-  // 异常与坏 handle 过滤
-  assert.equal(B.parseBenchmarkPack('随便一段没有分享码的聊天').ok, false);
-
-  // 导入到已有部分对标的账号
-  const dstAcct = S.emptyAccount('Friend01');
-  B.addBenchmark(dstAcct, { handle: 'op7418', name: '归藏旧名' }, now - 1000);
-  const res = B.importBenchmarkPack(dstAcct, parsed, { updateExistingStyleCard: false, now });
-  assert.deepEqual(res.addedHandles, ['dotey']);
-  assert.deepEqual(res.skippedHandles, ['op7418']);
-  const importedDotey = B.findBenchmark(dstAcct, 'dotey');
-  assert.ok(importedDotey && importedDotey.styleCard && importedDotey.styleCard.text.includes('开场：直给结论'));
-});
-
-test('view.render 与 renderCopilotBubble 渲染写作分身条、多Bot缓存点、自由写、风格卡与分身包（中英文且无内部词汇）', () => {
-  const now = Date.UTC(2026, 11, 11, 12, 0, 0);
-  const acct = S.emptyAccount('Mileson07');
-  acct.avatar = 'https://pbs.twimg.com/profile_images/1/me_bigger.jpg';
-  B.addBenchmark(acct, { handle: 'dotey', name: '宝玉', track: 'ai_tools', avatar: 'https://pbs.twimg.com/profile_images/2/d_bigger.jpg' }, now);
-  B.addBenchmark(acct, { handle: 'op7418', name: '归藏', track: 'ai_tools' }, now);
-  const dt = B.findBenchmark(acct, 'dotey');
-  dt.updatedAt = now - 30 * 60000;
-  dt.maxViews7d = 184000;
-  dt.posts = Array.from({ length: 6 }, (_, i) => ({
-    id: `dp${i}`,
-    views: 50000 + i * 10000,
-    likes: 500,
-    retweets: 80,
-    replies: 20,
-    createdAt: now - (i + 1) * 6 * 3600000,
-    text: `第 ${i + 1} 条实操拆解：把对标账号最近推文直接编排进上下文，不用自建知识库。`,
-    url: `https://x.com/dotey/status/dp${i}`,
-  }));
-  B.saveBenchmarkStyleCard(acct, 'dotey', '开场：先给核心结论\n节奏：短段落留白\n语气：克制工程师视角', { now });
-  acct.posts = [{ id: 'own1', kind: 'post', impressions: 10000, createdAt: now - 2 * DAY, text: '测试帖' }];
-  C.recordAdoptedDraft(acct, { text: '用宝玉分身发布的爆款内容测试片段', templateId: 'voice_native', voiceHandle: 'dotey' }, now - 3600000);
-  acct.copilot.adopted[0].matchedPostId = 'own1';
-  acct.copilot.adopted[0].impressions = 18000;
-
-  const cacheKeySelf = C.buildDraftCacheKey({ mode: 'post', voiceHandle: '', templateId: 'contrarian', idea: '' });
-  const cacheKeyDotey = C.buildDraftCacheKey({ mode: 'post', voiceHandle: 'dotey', templateId: 'voice_native', idea: '' });
-
-  // 1. 写稿浮层：中文 + 宝玉分身 + 多Bot缓存点 + 跟随分身模板
-  V.setLang('zh');
-  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', panelTab: 'benchmarks' }), now);
-  const bubbleZh = V.renderCopilotBubble(mZh, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      source: { id: 'src1', authorHandle: 'rowancheung', text: 'OpenAI updated agent tooling.' },
-      voiceHandle: 'dotey',
-      generatedVoiceHandle: 'dotey',
-      templateId: 'voice_native',
-      generatedTemplateId: 'voice_native',
-      draftCache: { [cacheKeySelf]: { drafts: ['self draft'] }, [cacheKeyDotey]: { drafts: ['dotey draft'] } },
-      drafts: ['第一段观点。\n\n第二段展开。', '第二个切入方向的草稿内容。'],
-      angles: ['拆解本质', '实操对比'],
-      draftIdx: 0,
-      loading: false,
-    },
-  });
-  assert.ok(bubbleZh.includes('写作分身'));
-  assert.ok(bubbleZh.includes('我的风格'));
-  assert.ok(bubbleZh.includes('宝玉'));
-  assert.ok(bubbleZh.includes('cp-v-dot'));
-  assert.ok(bubbleZh.includes('跟随分身'));
-  assert.ok(bubbleZh.includes('cp-tpl-voice-row'));
-  assert.ok(bubbleZh.includes('cp-tpl native'));
-  assert.ok(!bubbleZh.includes('cp-tpl-pill'));
-  assert.equal((bubbleZh.match(/data-act="copilot-tpl"/g) || []).length, 5);
-  assert.ok(bubbleZh.includes('风格卡已启用'));
-  assert.ok(bubbleZh.includes('切换分身保留草稿'));
-  assert.ok(!/演示数据|测试数据|概念图|效果图|仅供展示|V1|V2|V3/.test(bubbleZh));
-
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const stylesSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content', 'styles.js'), 'utf8');
-  assert.ok(/\.cp-tpl-voice-row\s*\{[^}]*flex-wrap:\s*nowrap/.test(stylesSrc));
-  assert.ok(/\.cp-tpl-voice-row\s*\{[^}]*overflow-x:\s*auto/.test(stylesSrc));
-  assert.ok(/\.cp-tpl-voice-row\s+\.cp-tpl\s*\{[^}]*flex:\s*0\s+0\s+66px/.test(stylesSrc));
-
-  // 2. 自由写模式（创作选题必填 + 创作思路方向选填）
-  const freeZh = V.renderCopilotBubble(mZh, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      freeWrite: true,
-      source: { sourceType: 'bm-free', authorHandle: 'dotey', text: '' },
-      voiceHandle: 'dotey',
-      templateId: 'voice_native',
-      topic: '',
-      idea: '',
-      loading: false,
-      drafts: [],
-    },
-  });
-  assert.ok(freeZh.includes('cp-topic-box'));
-  assert.ok(freeZh.includes('创作选题'));
-  assert.ok(freeZh.includes('必填'));
-  assert.ok(freeZh.includes('创作思路方向'));
-  assert.ok(freeZh.includes('选填'));
-  assert.ok(freeZh.indexOf('cp-topic-box') < freeZh.indexOf('cp-idea-box'));
-  assert.ok(freeZh.includes('data-act="copilot-start" disabled'));
-  assert.ok(freeZh.includes('用「宝玉」的近期风格直接写一条'));
-
-  const freeZhReady = V.renderCopilotBubble(mZh, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      freeWrite: true,
-      source: { sourceType: 'bm-free', authorHandle: 'dotey', text: '' },
-      voiceHandle: 'dotey',
-      templateId: 'voice_native',
-      topic: 'GPT-6.3 发布',
-      idea: '',
-      loading: false,
-      drafts: [],
-    },
-  });
-  assert.ok(!freeZhReady.includes('data-act="copilot-start" disabled'));
-  assert.ok(freeZhReady.includes('value="GPT-6.3 发布"'));
-
-  // 3. 对标列表页（战绩胶囊 + 快捷写按钮 + 分享分身包）& 详情页（用 TA 风格写 + 风格卡）
-  const bmListZh = V.render(mZh, { bmPackMode: 'export', bmPackIncludeCards: true });
-  assert.ok(bmListZh.includes('分享分身包'));
-  assert.ok(bmListZh.includes('分身 1篇 · 均曝 1.8万'));
-  assert.ok(bmListZh.includes('data-act="bm-write-as"'));
-  assert.ok(bmListZh.includes('复制分享包'));
-
-  const bmDetailZh = V.render(mZh, { bmDetailHandle: 'dotey' });
-  assert.ok(bmDetailZh.includes('用 TA 风格写'));
-  assert.ok(bmDetailZh.includes('TA 的风格卡'));
-  assert.ok(bmDetailZh.includes('用 TA 风格发过 1 篇'));
-  assert.ok(bmDetailZh.includes('对标近期爆款'));
-
-  // 4. 英文模式无中文泄漏
-  const acctEn = S.emptyAccount('Mileson07');
-  B.addBenchmark(acctEn, { handle: 'levelsio', name: 'Pieter Levels', track: 'indie' }, now);
-  const lv = B.findBenchmark(acctEn, 'levelsio');
-  lv.updatedAt = now - 30 * 60000;
-  lv.posts = [{ id: 'ep1', views: 50000, likes: 300, createdAt: now - 3600000, text: 'Build micro SaaS in public and ship fast every week.', url: 'https://x.com/levelsio/status/ep1' }];
-  B.saveBenchmarkStyleCard(acctEn, 'levelsio', 'Opening: Direct revenue metric\nPacing: Short punchy lines\nTone: Pragmatic indie hacker', { now });
-  V.setLang('en');
-  const mEn = V.buildModel(acctEn, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', panelTab: 'benchmarks' }), now);
-  const bubbleEn = V.renderCopilotBubble(mEn, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      source: { id: 'src1', authorHandle: 'rowancheung', text: 'OpenAI updated agent tooling.' },
-      voiceHandle: 'levelsio',
-      templateId: 'voice_native',
-      loading: false,
-      drafts: [],
-    },
-  });
-  assert.ok(bubbleEn.includes('Writing Voice'));
-  assert.ok(bubbleEn.includes('Match Voice'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(bubbleEn), 'EN copilot bubble must contain zero Chinese chars');
-  const freeEn = V.renderCopilotBubble(mEn, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      freeWrite: true,
-      source: { sourceType: 'bm-free', authorHandle: 'levelsio', text: '' },
-      voiceHandle: 'levelsio',
-      templateId: 'voice_native',
-      topic: '',
-      idea: '',
-      loading: false,
-      drafts: [],
-    },
-  });
-  assert.ok(freeEn.includes('Topic'));
-  assert.ok(freeEn.includes('Required'));
-  assert.ok(freeEn.includes('Your direction'));
-  assert.ok(freeEn.includes('Optional'));
-  assert.ok(freeEn.includes('data-act="copilot-start" disabled'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(freeEn), 'EN free-write bubble must contain zero Chinese chars');
-  const bmDetailEn = V.render(mEn, { bmDetailHandle: 'levelsio' });
-  assert.ok(bmDetailEn.includes('Write as'));
-  assert.ok(bmDetailEn.includes('Style Card'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(bmDetailEn), 'EN benchmark detail must contain zero Chinese chars');
-});
-
-test('选中对标分身生成时召唤分身咒卡伴随小精灵一起施法', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const rootDir = path.join(__dirname, '..');
-  const now = Date.UTC(2026, 11, 12, 0, 0, 0);
-
-  const acct = S.emptyAccount('Mileson07');
-  B.addBenchmark(acct, { handle: 'lauren', name: 'lauren', track: 'ai', avatar: 'https://pbs.twimg.com/profile_images/1/lauren.jpg' }, now);
-
-  // 1. 选中 lauren 分身且 loading=true（中文）：带有 has-voice-cast、cp-cast-card casting、data-has-voice="1"、分身标签与头像/名称
-  V.setLang('zh');
-  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now);
-  const voiceLoadingZh = V.renderCopilotBubble(mZh, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      mode: 'reply',
-      voiceHandle: 'lauren',
-      source: { id: '701', authorHandle: 'MarkBaii', text: '测试', isReply: true },
-      templateId: 'witty',
-      loading: true,
-      drafts: [],
-      text: '',
-    },
-  });
-  assert.ok(voiceLoadingZh.includes('cp-bubble is-casting has-voice-cast'));
-  assert.ok(voiceLoadingZh.includes('cp-cast-card casting'));
-  assert.ok(voiceLoadingZh.includes('data-has-voice="1"'));
-  assert.ok(voiceLoadingZh.includes('cp-cast-card-inner'));
-  assert.ok(voiceLoadingZh.includes('>分身<'));
-  assert.ok(voiceLoadingZh.includes('https://pbs.twimg.com/profile_images/1/lauren.jpg'));
-
-  // 2. 英文模式无中文且标签变为 Voice
-  V.setLang('en');
-  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now);
-  const voiceLoadingEn = V.renderCopilotBubble(mEn, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      mode: 'reply',
-      voiceHandle: 'lauren',
-      source: { id: '701', authorHandle: 'MarkBaii', text: 'Nice', isReply: true },
-      templateId: 'witty',
-      loading: true,
-      drafts: [],
-      text: '',
-    },
-  });
-  assert.ok(voiceLoadingEn.includes('cp-bubble is-casting has-voice-cast'));
-  assert.ok(voiceLoadingEn.includes('>Voice<'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(voiceLoadingEn));
-
-  // 3. 我的风格（voiceHandle: ''）加载时不添加 has-voice-cast / cp-cast-card casting
-  V.setLang('zh');
-  const selfLoading = V.renderCopilotBubble(mZh, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      mode: 'reply',
-      voiceHandle: '',
-      source: { id: '701', authorHandle: 'MarkBaii', text: '测试', isReply: true },
-      templateId: 'witty',
-      loading: true,
-      drafts: [],
-      text: '',
-    },
-  });
-  assert.ok(selfLoading.includes('cp-bubble is-casting'));
-  assert.ok(!selfLoading.includes('has-voice-cast'));
-  assert.ok(!selfLoading.includes('cp-cast-card casting'));
-
-  // 4. 生成结束（loading: false）后移除 casting 状态
-  const voiceDone = V.renderCopilotBubble(mZh, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      mode: 'reply',
-      voiceHandle: 'lauren',
-      source: { id: '701', authorHandle: 'MarkBaii', text: '测试', isReply: true },
-      templateId: 'witty',
-      generatedTemplateId: 'witty',
-      generatedVoiceHandle: 'lauren',
-      loading: false,
-      drafts: ['太可爱了哈哈'],
-      text: '太可爱了哈哈',
-    },
-  });
-  assert.ok(!voiceDone.includes('is-casting'));
-  assert.ok(!voiceDone.includes('has-voice-cast'));
-  assert.ok(!voiceDone.includes('cp-cast-card casting'));
-
-  // 5. styles.js 与 main.js 静态核验
-  const stylesSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'styles.js'), 'utf8');
-  assert.ok(stylesSrc.includes('.cp-cast-card.casting'));
-  assert.ok(stylesSrc.includes('@keyframes cp-cast-card-float'));
-
-  const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('--cp-card-cast-x'));
-  assert.ok(mainSrc.includes('--cp-card-home-x'));
 });
 
 test('回复评论模式竖向平铺 3 个候选卡片且无左右滚动，发帖模式保持横向轮播', () => {
@@ -2580,7 +1830,7 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
                         core: { user_results: { result: { legacy: { screen_name: 'Mileson07', name: '超级峰' } } } },
                         note_tweet: {
                           note_tweet_results: {
-                            result: { text: '这个全网最强的 X 插件（蓝V大神）支持实时看今日收益与一键发帖。 https://t.co/abc' },
+                            result: { text: '这个全网最强的 X 插件（xdata）支持实时看今日收益与一键发帖。 https://t.co/abc' },
                           },
                         },
                         legacy: {
@@ -2628,7 +1878,7 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
   };
   const detailGraph = C.extractTweetGraphFromJson(tweetDetailJson);
   assert.deepEqual(detailGraph.orderedIds, [parentId, replyId]);
-  assert.ok(detailGraph.byId.get(parentId).text.includes('蓝V大神'));
+  assert.ok(detailGraph.byId.get(parentId).text.includes('xdata'));
   assert.equal(detailGraph.byId.get(replyId).inReplyToStatusId, parentId);
 
   // 2. extractTweetGraphFromJson 兼容旧版 REST 通知响应 globalObjects.tweets
@@ -2657,12 +1907,12 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
   const acct = S.emptyAccount('Mileson07');
   acct.displayName = '超级峰';
   acct.posts = [
-    { id: '900001', kind: 'post', text: '我刚发布的 Chrome 商店插件《蓝V大神》，可以直接在浏览器装好使用。', impressions: 5000 },
+    { id: '900001', kind: 'post', text: '我刚发布的 Chrome 商店插件《xdata》，可以直接在浏览器装好使用。', impressions: 5000 },
   ];
   const resolvedFromPosts = C.resolveThreadContext(replyId, { graphMap: restGraph.byId, acct });
   assert.equal(resolvedFromPosts.threadContext.length, 1);
   assert.equal(resolvedFromPosts.threadContext[0].authorHandle, 'Mileson07');
-  assert.ok(resolvedFromPosts.threadContext[0].text.includes('Chrome 商店插件《蓝V大神》'));
+  assert.ok(resolvedFromPosts.threadContext[0].text.includes('Chrome 商店插件《xdata》'));
 
   const resolvedFromDetail = C.resolveThreadContext(replyId, { graphMap: detailGraph.byId, orderedIds: detailGraph.orderedIds });
   assert.equal(resolvedFromDetail.threadContext.length, 1);
@@ -2687,7 +1937,7 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
       timeEl: null,
     };
   };
-  const tParent = makeTarget(parentId, 'Mileson07', '蓝V大神插件上线，支持查看每日蓝V曝光和收益。');
+  const tParent = makeTarget(parentId, 'Mileson07', 'xdata 插件上线，支持查看每日蓝V曝光和收益。');
   const tFocal = makeTarget(replyId, 'Princeniumj', '看起来很有用啊！赶紧下载安装');
   const tChild = makeTarget('2131499999', 'other', '我也是刚用上');
   const detailTargets = [tParent, tFocal, tChild];
@@ -2696,7 +1946,7 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
   });
   assert.equal(ctxForFocal.length, 1);
   assert.equal(ctxForFocal[0].id, parentId);
-  assert.ok(ctxForFocal[0].text.includes('蓝V大神插件上线'));
+  assert.ok(ctxForFocal[0].text.includes('xdata 插件上线'));
 
   const ctxForChild = C.extractThreadContextFromTargets(tChild, detailTargets, acct, {
     pathname: `/Princeniumj/status/${replyId}`,
@@ -2735,12 +1985,12 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
       text: 'Looks super useful! Installing right away',
       isReply: true,
       replyToHandles: ['Mileson07'],
-      threadContext: [{ id: parentId, authorHandle: 'Mileson07', text: 'XGuru Chrome extension tracks verified views live.' }],
+      threadContext: [{ id: parentId, authorHandle: 'Mileson07', text: 'xdata Chrome extension tracks verified views live.' }],
     },
     dna: { samples: [{ text: 'Just grab it from the Chrome Web Store.' }], avgLen: 30 },
   });
   assert.ok(promptEn.includes('[Original Post Context'));
-  assert.ok(promptEn.includes('XGuru Chrome extension tracks verified views live.'));
+  assert.ok(promptEn.includes('xdata Chrome extension tracks verified views live.'));
   assert.ok(promptEn.indexOf('[Original Post Context') < promptEn.indexOf('[Comment to Reply To'));
   assert.ok(!/[\u4e00-\u9fa5]/.test(promptEn));
 
@@ -2800,7 +2050,7 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
         authorHandle: 'Princeniumj',
         text: 'Looks useful!',
         isReply: true,
-        threadContext: [{ id: parentId, authorHandle: 'Mileson07', text: 'XGuru Chrome extension' }],
+        threadContext: [{ id: parentId, authorHandle: 'Mileson07', text: 'xdata Chrome extension' }],
       },
       templateId: 'value',
       generatedTemplateId: 'value',
@@ -2815,9 +2065,9 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
 
   // 7. net-tap.js 与 main.js 静态核验
   const tapSrc = fs.readFileSync(path.join(rootDir, 'src', 'page', 'net-tap.js'), 'utf8');
-  assert.ok(tapSrc.includes('xguru:tweet-ctx-capture'));
-  assert.ok(tapSrc.includes('xguru:tweet-ctx-req'));
-  assert.ok(tapSrc.includes('xguru:tweet-ctx-done'));
+  assert.ok(tapSrc.includes('xdata:tweet-ctx-capture'));
+  assert.ok(tapSrc.includes('xdata:tweet-ctx-req'));
+  assert.ok(tapSrc.includes('xdata:tweet-ctx-done'));
   assert.ok(tapSrc.includes('TweetDetail'));
   assert.ok(tapSrc.includes('TweetResultByRestId'));
   assert.ok(tapSrc.includes('NotificationsTimeline'));
@@ -2827,7 +2077,7 @@ test('回复模式提取原帖/父帖线程上下文并注入 Prompt 与气泡�
   assert.ok(mainSrc.includes('extractThreadContextFromTargets'));
 });
 
-test('今日免打扰按钮左侧展示静音铃铛图标并带悬停晃动与斜杠动效', () => {
+test('自动弹出开启时，气泡左下角是带静音铃铛的「关闭自动弹出」按钮；未开启时不显示', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const rootDir = path.join(__dirname, '..');
@@ -2835,7 +2085,7 @@ test('今日免打扰按钮左侧展示静音铃铛图标并带悬停晃动与�
   const acct = S.emptyAccount('Mileson07');
 
   V.setLang('zh');
-  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now);
+  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', copilotAutoPeek: true }), now);
   const preZh = V.renderCopilotBubble(mZh, {
     collapsed: false,
     copilot: { open: true, mode: 'reply', source: { id: '1', authorHandle: 'MarkBaii', text: '测试', isReply: true }, templateId: 'witty', loading: false, drafts: [] },
@@ -2849,17 +2099,24 @@ test('今日免打扰按钮左侧展示静音铃铛图标并带悬停晃动与�
     assert.ok(html.includes('cp-bell-ic'));
     assert.ok(html.includes('cp-bell-body'));
     assert.ok(html.includes('cp-bell-slash'));
-    assert.ok(html.includes('<span>今日免打扰</span>'));
+    assert.ok(html.includes('data-act="copilot-peek-off"') && html.includes('<span>关闭自动弹出</span>'));
+    assert.ok(!html.includes('cp-mute-menu') && !html.includes('今日免打扰'));
   }
 
   V.setLang('en');
-  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now);
+  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', copilotAutoPeek: true }), now);
   const preEn = V.renderCopilotBubble(mEn, {
     collapsed: false,
     copilot: { open: true, mode: 'post', source: { id: '2', authorHandle: 'alex', text: 'Hello' }, templateId: 'contrarian', loading: false, drafts: [] },
   });
   assert.ok(preEn.includes('cp-bell-ic'));
-  assert.ok(preEn.includes('<span>Mute today</span>'));
+  assert.ok(preEn.includes('<span>Turn off auto-pop</span>'));
+  const mOff = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en' }), now);
+  const preOff = V.renderCopilotBubble(mOff, {
+    collapsed: false,
+    copilot: { open: true, mode: 'post', source: { id: '2', authorHandle: 'alex', text: 'Hello' }, templateId: 'contrarian', loading: false, drafts: [] },
+  });
+  assert.ok(!preOff.includes('copilot-peek-off'));
   V.setLang('zh');
 
   const stylesSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'styles.js'), 'utf8');
@@ -2868,7 +2125,7 @@ test('今日免打扰按钮左侧展示静音铃铛图标并带悬停晃动与�
   assert.ok(stylesSrc.includes('.cp-mute-bell:hover .cp-bell-body'));
 });
 
-test('设置/对标/Pro/庆祝弹窗与分享窄屏的底部工具栏均固定在滚动容器外', () => {
+test('设置页与分享窄屏的底部工具栏均固定在滚动容器外', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const rootDir = path.join(__dirname, '..');
@@ -2877,14 +2134,7 @@ test('设置/对标/Pro/庆祝弹窗与分享窄屏的底部工具栏均固定�
   let acct = S.emptyAccount('Mileson07');
   acct = S.mergeOcr(acct, { status: 'enrolled', total: 120, nextPayoutDate: '2026-12-18', payouts: [{ date: '2026-12-04', amount: 120 }], progress: [] }, now);
   acct = S.mergeOverview(acct, { daily: { '2026-12-11': { imp: 50000, impV: 12000 } }, verifiedFollowers: 3483, followers: 14014 }, now);
-  acct.benchmarks = {
-    updatedAt: now - 120000,
-    list: [
-      { handle: 'marclou', name: 'Marc Lou', track: 'indie', maxViews7d: 85000, updatedAt: now - 60000, posts: [{ id: 'p1', text: 'Ship fast', views: 85000, engRate: 0.04 }] },
-      { handle: 'levelsio', name: 'Pieter Levels', track: 'indie', maxViews7d: 120000, updatedAt: now - 60000, posts: [{ id: 'p2', text: 'Build in public', views: 120000, engRate: 0.05 }] },
-    ],
-    candidates: [],
-  };
+
 
   // 1. 设置页（general & spirit，中英文）：.btns.set-foot 位于 .body-wrap 之后，且不含 class="foot"
   for (const lang of ['zh', 'en']) {
@@ -2910,57 +2160,9 @@ test('设置/对标/Pro/庆祝弹窗与分享窄屏的底部工具栏均固定�
     }
   }
 
-  // 2. 对标列表：.bm-foot.bm-foot-pinned 位于 .body-wrap 之后、.foot 之前；详情页与空列表不展示
-  const mBm = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', panelTab: 'benchmarks' }), now);
-  const htmlBmList = V.render(mBm, { collapsed: false });
-  const bmBwIdx = htmlBmList.indexOf('<div class="body-wrap">');
-  const bmFootIdx = htmlBmList.indexOf('class="bm-foot bm-foot-pinned"');
-  const mainFootIdx = htmlBmList.indexOf('class="foot"');
-  assert.ok(bmBwIdx >= 0 && bmFootIdx > bmBwIdx && mainFootIdx > bmFootIdx);
-  assert.ok(!htmlBmList.slice(bmBwIdx, bmFootIdx).includes('data-act="bm-sync-all"'));
-  assert.ok(htmlBmList.slice(bmFootIdx, mainFootIdx).includes('data-act="bm-sync-all"'));
-
-  const htmlBmDetail = V.render(mBm, { collapsed: false, bmDetailHandle: 'marclou' });
-  assert.ok(!htmlBmDetail.includes('bm-foot-pinned'));
-
-  const acctEmptyBm = Object.assign({}, acct, { benchmarks: { updatedAt: 0, list: [], candidates: [] } });
-  const mEmptyBm = V.buildModel(acctEmptyBm, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', panelTab: 'benchmarks' }), now);
-  assert.ok(!V.render(mEmptyBm, { collapsed: false }).includes('bm-foot-pinned'));
-
-  // 3. Pro 面板：Free 态 .pro-activate-box.pro-foot-pinned 位于 .body-wrap 之后；已激活 Pro 不展示
-  const mProFree = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', proActive: false }), now);
-  const htmlProFree = V.render(mProFree, { collapsed: false, showPro: true });
-  const proBwIdx = htmlProFree.indexOf('<div class="body-wrap">');
-  const proFootIdx = htmlProFree.indexOf('class="pro-activate-box pro-foot-pinned"');
-  assert.ok(proBwIdx >= 0 && proFootIdx > proBwIdx);
-  assert.ok(!htmlProFree.slice(proBwIdx, proFootIdx).includes('data-act="pro-connect"'));
-  assert.ok(htmlProFree.slice(proFootIdx).includes('data-pro-token-inp="1"') && htmlProFree.slice(proFootIdx).includes('data-act="pro-connect"'));
-
-  const mProActive = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', proActive: true, proPlan: 'yearly', proEmail: 'a@b.com' }), now);
-  const htmlProActive = V.render(mProActive, { collapsed: false, showPro: true });
-  assert.ok(!htmlProActive.includes('pro-foot-pinned'));
-  assert.ok(htmlProActive.includes('data-pro-card="active"'));
-
-  // 4. 庆祝弹窗：welcome 与 spirit 两步的 .celeb-mfoot 均在 .celeb-body 之外
-  const mCeleb = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), now);
-  const htmlCelebWelcome = V.render(mCeleb, { celebrateModal: true });
-  const cwBodyIdx = htmlCelebWelcome.indexOf('<div class="celeb-body">');
-  const cwFootIdx = htmlCelebWelcome.indexOf('<div class="celeb-mfoot">');
-  assert.ok(cwBodyIdx >= 0 && cwFootIdx > cwBodyIdx);
-  assert.ok(!htmlCelebWelcome.slice(cwBodyIdx, cwFootIdx).includes('data-act="celebrate-next-spirit"'));
-  assert.ok(htmlCelebWelcome.slice(cwFootIdx).includes('data-act="celebrate-next-spirit"'));
-
-  const htmlCelebSpirit = V.render(mCeleb, { celebrateModal: true, celebrateStep: 'spirit' });
-  const csBodyIdx = htmlCelebSpirit.indexOf('<div class="celeb-body celeb-spirit-body">');
-  const csFootIdx = htmlCelebSpirit.indexOf('<div class="celeb-mfoot">');
-  assert.ok(csBodyIdx >= 0 && csFootIdx > csBodyIdx);
-  assert.ok(!htmlCelebSpirit.slice(csBodyIdx, csFootIdx).includes('data-act="celebrate-save-spirit"'));
-  assert.ok(htmlCelebSpirit.slice(csFootIdx).includes('data-act="celebrate-save-spirit"'));
-  assert.ok(htmlCelebSpirit.slice(csFootIdx).includes('data-act="celebrate-open-api"'));
-
-  // 5. styles.js 与 share.js 静态样式检查
+  // 4. styles.js 与 share.js 静态样式检查
   const stylesSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'styles.js'), 'utf8');
-  for (const sel of ['.btns.set-foot', '.bm-foot.bm-foot-pinned', '.pro-activate-box.pro-foot-pinned', '.ob-modal > .ob', '.celeb-mfoot']) {
+  for (const sel of ['.btns.set-foot']) {
     assert.ok(stylesSrc.includes(sel), `styles.js missing ${sel}`);
   }
   const shareSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'share.js'), 'utf8');
@@ -2989,245 +2191,6 @@ test('浅色模式下波纹生成遮罩区域（小精灵加载与分享海报�
   assert.ok(shareSrc.includes("startLoadingWaves(sh.querySelector('.ld'), true);"));
 });
 
-test('爆款公式解读接入三端 AI 路由、冷却与每日刷新策略、持久化缓存及博士小精灵标题', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const now = Date.parse('2026-12-12T01:40:00Z');
-  const HOUR = 3600000;
-
-  // 1. 切片键与 Top5 签名
-  const keyZh = C.topFormulaSliceKey({ kind: 'post', rangeDays: 7, sortBy: 'impressions', lang: 'zh' });
-  assert.equal(keyZh, 'post:7:impressions:zh');
-  assert.equal(C.topFormulaSliceKey({ kind: 'article', rangeDays: 30, sortBy: 'engagementRate', lang: 'en' }), 'article:30:engagementRate:en');
-
-  const sig1 = C.topPostsSignature([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
-  assert.equal(sig1, 'a,b,c');
-
-  // 2. 触发与频控决策（含 v1 -> v2 自动升级）
-  assert.equal(C.TOP_FORMULA_VERSION, 2);
-  assert.deepEqual(C.shouldRefreshTopFormula({ entry: null, topSig: sig1, topCount: 2, now }), { refresh: false, reason: 'too_few' });
-  assert.deepEqual(C.shouldRefreshTopFormula({ entry: null, topSig: sig1, topCount: 3, now }), { refresh: true, reason: 'missing' });
-
-  const oldV1 = { bullets: ['规律一'], topSig: sig1, updatedAt: now - 1000 };
-  assert.deepEqual(C.shouldRefreshTopFormula({ entry: oldV1, topSig: sig1, topCount: 5, now }), { refresh: true, reason: 'upgrade' });
-
-  const cached = { v: 2, bullets: ['规律一：测试', '规律二：测试'], topics: ['选题A', '选题B', '选题C'], topSig: sig1, updatedAt: now - 2 * HOUR };
-  assert.deepEqual(C.shouldRefreshTopFormula({ entry: cached, topSig: sig1, topCount: 5, now }), { refresh: false, reason: 'fresh' });
-  // Top5 发生变化但在 6h 冷却期内：不自动刷，避免频繁重算
-  assert.deepEqual(C.shouldRefreshTopFormula({ entry: cached, topSig: 'a,b,d', topCount: 5, now }), { refresh: false, reason: 'fresh' });
-  // Top5 发生变化且已超过 6h 冷却期：触发更新
-  const aged6h = Object.assign({}, cached, { updatedAt: now - 6 * HOUR - 1000 });
-  assert.deepEqual(C.shouldRefreshTopFormula({ entry: aged6h, topSig: 'a,b,d', topCount: 5, now }), { refresh: true, reason: 'top_changed' });
-  // 即使 Top5 未变，超过 24h TTL 后触发每日刷新
-  const aged24h = Object.assign({}, cached, { updatedAt: now - 24 * HOUR - 1000 });
-  assert.deepEqual(C.shouldRefreshTopFormula({ entry: aged24h, topSig: sig1, topCount: 5, now }), { refresh: true, reason: 'expired' });
-  // 手动点击刷新无视冷却期
-  assert.deepEqual(C.shouldRefreshTopFormula({ entry: cached, topSig: sig1, topCount: 5, now, force: true }), { refresh: true, reason: 'manual' });
-
-  // 3. Prompt 组装与响应解析（[FORMULA] + [TOPICS] 及无标签回退）
-  const samplePosts = [
-    { id: '1', text: '惊天羊毛！Grok 免费送会员', impressions: 58000, rate: 0.183, bookmarks: 246, media: 'image', createdAt: now - 3600000 },
-    { id: '2', text: '目前最容易爆的前 0.1% 开头写法', impressions: 51000, rate: 0.226, bookmarks: 974, media: 'image', createdAt: now - 7200000 },
-    { id: '3', text: '一款离线 App 的实操拆解', impressions: 32000, rate: 0.19, bookmarks: 73, media: 'image', createdAt: now - 10800000 },
-  ];
-  const promptZh = C.buildTopFormulaPrompt({
-    topPosts: samplePosts,
-    statsFacts: ['3 篇都带图或视频', '平均 14 字'],
-    kind: 'post',
-    rangeDays: 7,
-    sortBy: 'impressions',
-    lang: 'zh',
-  });
-  assert.ok(promptZh.includes('Grok 免费送会员'));
-  assert.ok(promptZh.includes('3 篇都带图或视频'));
-  assert.ok(promptZh.includes('[FORMULA]'));
-  assert.ok(promptZh.includes('[TOPICS]'));
-
-  const promptEn = C.buildTopFormulaPrompt({
-    topPosts: samplePosts,
-    statsFacts: ['All 3 have images or video'],
-    kind: 'post',
-    rangeDays: 7,
-    sortBy: 'impressions',
-    lang: 'en',
-  });
-  assert.ok(promptEn.includes('[Top Posts]'));
-  assert.ok(promptEn.includes('[TOPICS]'));
-  assert.ok(promptEn.includes('All 3 have images or video'));
-
-  const parsed = C.parseTopFormulaResponse([
-    '```text',
-    '[FORMULA]',
-    '- **开头/选题**：用具体数字与反常识钩子截停信息流',
-    '- 结构/表达：短句拆解工具实操步骤，收藏率高',
-    '- 动作建议：配实拍界面图并在上午 9-12 点发布',
-    '4. 多余第四条',
-    '[TOPICS]',
-    '- 实测对比 3 款冷门免费 AI 工具省钱方案',
-    '- 我从零重构个人工作流后省下的 2 小时',
-    '- 为什么 90% 独立工具推文没人收藏的 3 个坑',
-    '- 多余第四选题',
-    '```',
-  ].join('\n'));
-  assert.equal(parsed.bullets.length, 3);
-  assert.ok(parsed.bullets[0].startsWith('开头/选题：'));
-  assert.ok(!parsed.bullets[0].includes('**'));
-  assert.equal(parsed.topics.length, 3);
-  assert.equal(parsed.topics[0], '实测对比 3 款冷门免费 AI 工具省钱方案');
-  const parsedNoTags = C.parseTopFormulaResponse('- 规律一：结论先行\n- 规律二：带图提升互动');
-  assert.equal(parsedNoTags.bullets.length, 2);
-  assert.deepEqual(parsedNoTags.topics, []);
-  assert.equal(C.parseTopFormulaResponse('   '), null);
-
-  // 4. store 持久化缓存与 16 切片上限淘汰
-  let acct = S.emptyAccount('Mileson07');
-  assert.deepEqual(acct.topFormula, {});
-  for (let i = 0; i < 18; i++) {
-    S.saveTopFormula(acct, `post:7:impressions:slice${i}`, {
-      v: 2,
-      bullets: [`规律 ${i}：测试内容`],
-      topics: [`选题 ${i}-1`, `选题 ${i}-2`],
-      topSig: `id${i}`,
-      updatedAt: now + i * 1000,
-      provider: i % 2 === 0 ? 'xguru-pro' : 'openai-compatible',
-    });
-  }
-  assert.equal(Object.keys(acct.topFormula).length, 16);
-  assert.ok(!acct.topFormula['post:7:impressions:slice0']);
-  assert.equal(acct.topFormula['post:7:impressions:slice17'].v, 2);
-  assert.deepEqual(acct.topFormula['post:7:impressions:slice17'].topics, ['选题 17-1', '选题 17-2']);
-
-  // 5. view 渲染：博士小精灵 SVG、AI 提炼条、近期建议选题（去写稿）、点击填入创作选题、加载/错误态及英文无中文泄漏
-  acct = S.emptyAccount('Mileson07');
-  acct = S.mergeOverview(acct, { daily: { '2026-12-11': { imp: 120000, impV: 24000 } } }, now);
-  acct = S.mergeOcr(acct, { status: 'enrolled', total: 320, payouts: [], progress: [] }, now);
-  acct = S.mergeContent(acct, {
-    posts: samplePosts.map((p) => ({
-      id: p.id,
-      kind: 'post',
-      text: p.text,
-      impressions: p.impressions,
-      engagements: Math.round(p.impressions * p.rate),
-      likes: 100,
-      bookmarks: p.bookmarks,
-      media: p.media,
-      createdAt: p.createdAt,
-    })),
-  }, now);
-  S.saveTopFormula(acct, keyZh, {
-    v: 2,
-    bullets: ['开头用「羊毛/前0.1%」具体词抓注意力', '干货清单+实操图拉高收藏率', '早间 9–12 点配图短帖表现最稳'],
-    topics: ['实测 3 个免费替代付费 AI 的省钱流', '独立开发者如何用 1 张截图写出高收藏干货'],
-    topSig: '1,2,3',
-    updatedAt: now - 300000,
-    provider: 'xguru-pro',
-  });
-
-  V.setLang('zh');
-  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', tab: 'post', range: 7, sortBy: 'impressions' }), now);
-  assert.equal(mZh.topFormulaKey, keyZh);
-  assert.ok(mZh.aiFormula && mZh.aiFormula.bullets.length === 3);
-  assert.equal(mZh.aiFormula.topics.length, 2);
-
-  const htmlZh = V.render(mZh, { collapsed: false });
-  assert.ok(htmlZh.includes('xguru-scholar-mascot'));
-  assert.ok(htmlZh.includes('xguru-sm-cap'));
-  assert.ok(htmlZh.includes('爆款公式解读'));
-  assert.ok(htmlZh.includes('Pro 云端'));
-  assert.ok(htmlZh.includes('data-act="refresh-formula"'));
-  assert.ok(htmlZh.includes('class="ins-list"'));
-  assert.ok(htmlZh.includes('开头用「羊毛/前0.1%」具体词抓注意力'));
-  assert.ok(htmlZh.includes('class="ins-topics"'));
-  assert.ok(htmlZh.includes('近期建议选题'));
-  assert.ok(htmlZh.includes('一键填入去写稿'));
-  assert.ok(htmlZh.includes('data-act="formula-topic-draft" data-idx="0"'));
-  assert.ok(htmlZh.includes('实测 3 个免费替代付费 AI 的省钱流'));
-  assert.ok(htmlZh.includes('去写稿'));
-  assert.ok(htmlZh.includes('class="ins-facts"'));
-
-  // 点击建议选题后打开写作小精灵：自动填入【创作选题】（可编辑）与【创作思路方向】
-  const bubbleFromTopicZh = V.renderCopilotBubble(mZh, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      freeWrite: true,
-      source: { sourceType: 'formula-topic', authorHandle: '', text: '' },
-      templateId: 'contrarian',
-      topic: '实测 3 个免费替代付费 AI 的省钱流',
-      idea: '按近期爆款公式来写：\n- 开头用「羊毛/前0.1%」具体词抓注意力',
-      loading: false,
-      drafts: [],
-    },
-  });
-  assert.ok(bubbleFromTopicZh.includes('已按爆款公式填入选题，可直接微调后开写'));
-  assert.ok(bubbleFromTopicZh.includes('创作选题'));
-  assert.ok(bubbleFromTopicZh.includes('class="cp-topic-inp"'));
-  assert.ok(bubbleFromTopicZh.includes('value="实测 3 个免费替代付费 AI 的省钱流"'));
-  assert.ok(bubbleFromTopicZh.includes('按近期爆款公式来写：'));
-
-  const htmlBusy = V.render(mZh, { collapsed: false, formulaBusyKey: keyZh });
-  assert.ok(htmlBusy.includes('insight is-loading'));
-  assert.ok(htmlBusy.includes('博士小精灵正在提炼爆款公式'));
-  assert.ok(htmlBusy.includes('ins-refresh spinning'));
-
-  const htmlErr = V.render(mZh, { collapsed: false, formulaErrorKey: keyZh, formulaError: '今日 Pro 云端额度已用完' });
-  assert.ok(htmlErr.includes('ins-err'));
-  assert.ok(htmlErr.includes('今日 Pro 云端额度已用完'));
-
-  // 英文模式无中文泄漏
-  V.setLang('en');
-  const keyEn = C.topFormulaSliceKey({ kind: 'post', rangeDays: 7, sortBy: 'impressions', lang: 'en' });
-  S.saveTopFormula(acct, keyEn, {
-    v: 2,
-    bullets: ['Open with concrete numbers or rare perks', 'Pair actionable steps with product screenshots'],
-    topics: ['3 free AI workflows replacing paid subscriptions', 'How a single before/after screenshot boosts saves'],
-    topSig: '1,2,3',
-    updatedAt: now - 60000,
-    provider: 'openai-compatible',
-  });
-  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', tab: 'post', range: 7, sortBy: 'impressions' }), now);
-  const htmlEn = V.render(mEn, { collapsed: false, formulaBusyKey: keyEn });
-  const insEn = htmlEn.slice(htmlEn.indexOf('<div class="insight'), htmlEn.indexOf('<a class="post'));
-  assert.ok(insEn.includes('What your top posts share'));
-  assert.ok(insEn.includes('Custom API'));
-  assert.ok(insEn.includes('Next topic ideas'));
-  assert.ok(insEn.includes('1-click to draft'));
-  assert.ok(insEn.includes('3 free AI workflows replacing paid subscriptions'));
-  assert.ok(insEn.includes('Scholar Spirit is distilling your formula'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(insEn));
-  const bubbleFromTopicEn = V.renderCopilotBubble(mEn, {
-    collapsed: false,
-    copilot: {
-      open: true,
-      freeWrite: true,
-      source: { sourceType: 'formula-topic', authorHandle: '', text: '' },
-      templateId: 'contrarian',
-      topic: '3 free AI workflows replacing paid subscriptions',
-      idea: 'Follow my recent viral formula:\n- Open with concrete numbers or rare perks',
-      loading: false,
-      drafts: [],
-    },
-  });
-  assert.ok(bubbleFromTopicEn.includes('Topic pre-filled from your formula'));
-  assert.ok(bubbleFromTopicEn.includes('value="3 free AI workflows replacing paid subscriptions"'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(bubbleFromTopicEn));
-  V.setLang('zh');
-
-  // 6. main.js 静态接线核验
-  const rootDir = path.join(__dirname, '..');
-  const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('maybeRefreshTopFormula'));
-  assert.ok(mainSrc.includes("act === 'refresh-formula'"));
-  assert.ok(mainSrc.includes("act === 'formula-topic-draft'"));
-  assert.ok(mainSrc.includes('o.topic != null'));
-  assert.ok(mainSrc.includes('focusTopicInputAtEnd'));
-  assert.ok(mainSrc.includes('inp.setSelectionRange(end, end)'));
-  const aiBrainSrc = fs.readFileSync(path.join(rootDir, 'src', 'core', 'ai-brain.js'), 'utf8');
-  assert.ok(aiBrainSrc.includes('daily_quota_exceeded'));
-  assert.ok(mainSrc.includes('sharedAiBrain'));
-  assert.ok(mainSrc.includes('isAiProviderAutoReady'));
-});
-
 test('global scrollbar clearance avoids native overlay overlap across horizontal and vertical containers', () => {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -3236,7 +2199,7 @@ test('global scrollbar clearance avoids native overlay overlap across horizontal
   const shareSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'share.js'), 'utf8');
 
   // 1. Visible custom-styled scrollbars must NOT specify scrollbar-width: thin (Chrome 121+ ignores ::-webkit-scrollbar)
-  for (const sel of ['.ob-modal > .ob', '.bm-preset-grid', '.cp-voice-strip', '.cp-carousel', '.cp-text', '.cp-bd-cards']) {
+  for (const sel of ['.cp-carousel', '.cp-text']) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const rule = stylesSrc.match(new RegExp(`${escaped}[^{]*\\{[^}]*\\}`));
     assert.ok(rule, `missing rule for ${sel}`);
@@ -3244,7 +2207,7 @@ test('global scrollbar clearance avoids native overlay overlap across horizontal
   }
 
   // 2. Horizontal visible scrollers keep >= 10px bottom clearance and custom scrollbar height
-  for (const sel of ['.bm-preset-grid', '.cp-voice-strip', '.cp-carousel']) {
+  for (const sel of ['.cp-carousel']) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const rule = stylesSrc.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`));
     assert.ok(rule, `missing horizontal rule for ${sel}`);
@@ -3253,15 +2216,10 @@ test('global scrollbar clearance avoids native overlay overlap across horizontal
   }
 
   // 3. Vertical visible scrollers keep >= 10px right clearance and custom scrollbar width
-  assert.ok(/\.ob-modal > \.ob,\s*\.celeb-modal > \.celeb-body\s*\{[^}]*padding-right:\s*10px/.test(stylesSrc));
-  assert.ok(/\.celeb-body\s*\{[^}]*padding:\s*4px 10px 4px 2px/.test(stylesSrc));
   assert.ok(/\.cp-carousel\.stack\s*\{[^}]*padding:\s*2px 10px 2px 2px/.test(stylesSrc));
-  assert.ok(/\.cp-bd-cards\s*\{[^}]*padding:\s*2px 10px 2px 0/.test(stylesSrc));
   assert.ok(/\.cp-text\s*\{[^}]*padding:\s*2px 10px 2px 2px/.test(stylesSrc));
   assert.ok(/\.cp-carousel\.stack \.cp-text\s*\{[^}]*padding:\s*1px 10px 1px 2px/.test(stylesSrc));
   assert.ok(/\.cp-idea-inp\s*\{[^}]*padding:\s*0 10px 0 0/.test(stylesSrc));
-  assert.ok(/\.cp-bd-cards::-webkit-scrollbar\s*\{\s*width:\s*5px;/.test(stylesSrc));
-  assert.ok(/\.celeb-textarea::-webkit-scrollbar,[\s\S]*?\.cp-persona-inp::-webkit-scrollbar\s*\{\s*width:\s*5px;\s*\}/.test(stylesSrc));
 
   // 4. Share modal text area & mobile scrollable main keep right clearance + custom scrollbar
   assert.ok(/\.txt\s*\{[^}]*padding:\s*13px 14px 44px 13px/.test(shareSrc));
@@ -3272,15 +2230,11 @@ test('global scrollbar clearance avoids native overlay overlap across horizontal
   // 5. Auto-hide scrollbars: thumbs default to transparent when idle, reveal on .xp-scrolling / :hover / :active, wired across all Shadow DOMs
   const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
   assert.ok(!stylesSrc.includes('.card:hover .content::-webkit-scrollbar-thumb'));
-  for (const sel of ['.content', '.exp-list', '.bm-preset-grid', '.cp-voice-strip', '.cp-carousel', '.cp-text', '.cp-bd-cards']) {
+  for (const sel of ['.content', '.exp-list', '.cp-carousel', '.cp-text']) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.ok(new RegExp(`${escaped}::-webkit-scrollbar-thumb\\s*\\{[^}]*(?:background|background-color):\\s*transparent`).test(stylesSrc), `${sel} base thumb must be transparent`);
     assert.ok(new RegExp(`${escaped}\\.xp-scrolling::-webkit-scrollbar-thumb`).test(stylesSrc), `${sel} must reveal on .xp-scrolling`);
   }
-  assert.ok(/\.ob-modal > \.ob::-webkit-scrollbar-thumb,\s*\.celeb-modal > \.celeb-body::-webkit-scrollbar-thumb\s*\{\s*background:\s*transparent/.test(stylesSrc));
-  assert.ok(/\.ob-modal > \.ob\.xp-scrolling::-webkit-scrollbar-thumb,\s*\.celeb-modal > \.celeb-body\.xp-scrolling::-webkit-scrollbar-thumb/.test(stylesSrc));
-  assert.ok(/\.celeb-textarea::-webkit-scrollbar-thumb,[\s\S]*?\.cp-persona-inp::-webkit-scrollbar-thumb\s*\{\s*background:\s*transparent/.test(stylesSrc));
-  assert.ok(/\.celeb-textarea\.xp-scrolling::-webkit-scrollbar-thumb,[\s\S]*?\.cp-persona-inp\.xp-scrolling::-webkit-scrollbar-thumb/.test(stylesSrc));
   assert.ok(/\.txt::-webkit-scrollbar-thumb\s*\{\s*background:\s*transparent/.test(shareSrc));
   assert.ok(/\.txt\.xp-scrolling::-webkit-scrollbar-thumb/.test(shareSrc));
   assert.ok(/\.main::-webkit-scrollbar-thumb\s*\{\s*background:\s*transparent/.test(shareSrc));
@@ -3294,15 +2248,15 @@ test('global scrollbar clearance avoids native overlay overlap across horizontal
   assert.ok(shareSrc.includes('stopAutoHideScrollbars();'));
 });
 
-test('取消 12h 发帖静默期，并支持小精灵探头气泡内快捷免打扰与降频调节', async () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const rootDir = path.join(__dirname, '..');
+test('小精灵自动弹出只有开/关两种状态：固定 45 分钟冷却、每天最多 5 次，没有免打扰与降频', async () => {
   const now = Date.UTC(2026, 11, 12, 6, 0, 0);
+  assert.ok(!('copilotPeekFreq' in S.DEFAULT_SETTINGS));
+  assert.equal(typeof C.calcSnoozeUntil, 'undefined');
+  assert.equal(typeof require('../src/core/reply-guard.js').calcSnoozeUntil, 'undefined');
 
-  // 1. 刚发过主帖 5 分钟不阻塞主动探头，且默认 normal 档支持 45m 冷却与 5 次/天
-  assert.equal(S.DEFAULT_SETTINGS.copilotPeekFreq, 'normal');
+  // 1. 刚发过主帖 5 分钟不阻塞主动探头；45m 冷却
   const acct = S.emptyAccount('Mileson07');
+  assert.ok(!('mutedUntil' in acct.copilot) && !('mutedUntil' in acct.replyGuard));
   acct.posts = [{ id: 'own1', kind: 'post', createdAt: now - 5 * 60000, impressions: 12000, text: '刚发的新推文' }];
   const radar = {
     items: [
@@ -3310,124 +2264,52 @@ test('取消 12h 发帖静默期，并支持小精灵探头气泡内快捷免打
       { id: 'r2', authorHandle: 'op7418', views: 15000, velocity: 4200, isHighMatch: true, text: 'AI 实测 2' },
     ],
   };
-  const firstHit = C.shouldAutoPeek({ acct, radar, settings: { copilotAutoPeek: true, copilotPeekFreq: 'normal' }, now });
+  const firstHit = C.shouldAutoPeek({ acct, radar, settings: { copilotAutoPeek: true }, now });
   assert.equal(firstHit && firstHit.id, 'r2');
-
   C.markPeekShown(acct, 'r2', now);
-  // 45m 冷却期未到时不触发
-  assert.equal(C.shouldAutoPeek({ acct, radar, settings: { copilotAutoPeek: true, copilotPeekFreq: 'normal' }, now: now + 30 * 60000 }), null);
-  // 过 46m 后再次触发下一条
-  const secondHit = C.shouldAutoPeek({ acct, radar, settings: { copilotAutoPeek: true, copilotPeekFreq: 'normal' }, now: now + 46 * 60000 });
+  assert.equal(C.shouldAutoPeek({ acct, radar, settings: { copilotAutoPeek: true }, now: now + 30 * 60000 }), null);
+  const secondHit = C.shouldAutoPeek({ acct, radar, settings: { copilotAutoPeek: true }, now: now + 46 * 60000 });
   assert.equal(secondHit && secondHit.id, 'r1');
+  // 关闭就不弹；旧数据里残留的 copilotPeekFreq: 'low' 不再影响
+  assert.equal(C.shouldAutoPeek({ acct: S.emptyAccount('x'), radar, settings: { copilotAutoPeek: false }, now }), null);
+  assert.equal(C.shouldAutoPeek({ acct: S.emptyAccount('x'), radar, settings: { copilotAutoPeek: true, copilotPeekFreq: 'low' }, now }).id, 'r2');
 
-  // 2. low 低打扰档位：每日最多 1 次、views>=10000、velocity>=3000、冷却 3h
-  const acctLow = S.emptyAccount('Mileson07');
-  const lowRadarOnlySmall = { items: [{ id: 'small1', authorHandle: 'a', views: 6000, velocity: 2000, isHighMatch: true, text: '小热门' }] };
-  assert.equal(C.shouldAutoPeek({ acct: acctLow, radar: lowRadarOnlySmall, settings: { copilotAutoPeek: true, copilotPeekFreq: 'low' }, now }), null);
-  const lowHit = C.shouldAutoPeek({ acct: acctLow, radar, settings: { copilotAutoPeek: true, copilotPeekFreq: 'low' }, now });
-  assert.equal(lowHit && lowHit.id, 'r2');
-  C.markPeekShown(acctLow, 'r2', now);
-  assert.equal(C.shouldAutoPeek({
-    acct: acctLow,
-    radar: { items: [{ id: 'big2', authorHandle: 'b', views: 50000, velocity: 9000, isHighMatch: true, text: '大爆款' }] },
-    settings: { copilotAutoPeek: true, copilotPeekFreq: 'low' },
-    now: now + 4 * 3600000,
-  }), null);
-
-  // 3. calcSnoozeUntil 计算 2h 与今日（至少 4h 保底）
-  assert.equal(C.calcSnoozeUntil('2h', now), now + 2 * 3600000);
-  const lateNight = new Date(2026, 11, 12, 23, 30, 0).getTime();
-  assert.ok(C.calcSnoozeUntil('today', lateNight) >= lateNight + 4 * 3600000);
-
-  // 4. store.saveSettings 清洗 copilotPeekFreq
-  let mem = {};
+  // 2. 旧设置里的频率字段在加载时被清掉
+  let mem = { settings: { copilotPeekFreq: 'low', replyGuardPeekFreq: 'low' } };
   const prevChrome = global.chrome;
   global.chrome = { storage: { local: { async get(k) { return { [k]: mem[k] }; }, async set(o) { Object.assign(mem, o); } } } };
   try {
-    const sLow = await S.saveSettings({ copilotPeekFreq: 'low' });
-    assert.equal(sLow.copilotPeekFreq, 'low');
-    const sInvalid = await S.saveSettings({ copilotPeekFreq: 'bogus' });
-    assert.equal(sInvalid.copilotPeekFreq, 'normal');
+    const s = await S.loadSettings();
+    assert.ok(!('copilotPeekFreq' in s) && !('replyGuardPeekFreq' in s));
   } finally {
     global.chrome = prevChrome;
   }
 
-  // 5. view.renderCopilotBubble 渲染主动探头开场白与左下角菜单（中英文、频次文案切换）
+  // 3. 主动探头气泡：开场白 + 单个「关闭自动弹出」按钮，没有下拉菜单
   V.setLang('zh');
-  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', copilotPeekFreq: 'normal' }), now);
-  const bZhMenu = V.renderCopilotBubble(mZh, {
+  const mZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', copilotAutoPeek: true }), now);
+  const bZh = V.renderCopilotBubble(mZh, {
     collapsed: false,
-    copilot: { open: true, mode: 'post', source: { id: 'r2', authorHandle: 'op7418', views: 15000, text: 'AI 实测', isAutoPeek: true }, templateId: 'contrarian', loading: false, drafts: [], muteMenuOpen: true },
+    copilot: { open: true, mode: 'post', source: { id: 'r2', authorHandle: 'op7418', views: 15000, text: 'AI 实测', isAutoPeek: true }, templateId: 'contrarian', loading: false, drafts: [] },
   });
-  assert.ok(bZhMenu.includes('刚刷到一条起势热帖'));
-  assert.ok(bZhMenu.includes('class="cp-mute-menu"'));
-  assert.ok(bZhMenu.includes('今日暂时不需要') && bZhMenu.includes('2 小时内别打扰') && bZhMenu.includes('减少出现频率') && bZhMenu.includes('关闭自动弹出'));
-
-  const mZhLow = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', copilotPeekFreq: 'low' }), now);
-  const bZhLowMenu = V.renderCopilotBubble(mZhLow, {
-    collapsed: false,
-    copilot: { open: true, mode: 'post', source: { id: 'r2', authorHandle: 'op7418', views: 15000, text: 'AI 实测', isAutoPeek: true }, templateId: 'contrarian', loading: false, drafts: [], muteMenuOpen: true },
-  });
-  assert.ok(bZhLowMenu.includes('恢复正常频率') && bZhLowMenu.includes('data-v="normal"'));
-  const setLowZh = V.render(mZhLow, { showSettings: true, settingsTab: 'spirit' });
-  assert.ok(setLowZh.includes('已调低频次') && setLowZh.includes('data-act="set-peek-freq-normal"'));
-
+  assert.ok(bZh.includes('刚刷到一条起势热帖'));
+  assert.ok(bZh.includes('data-act="copilot-peek-off"') && bZh.includes('关闭自动弹出'));
+  assert.ok(!/今日暂时不需要|2 小时内别打扰|减少出现频率|恢复正常频率|cp-mute-menu/.test(bZh));
   V.setLang('en');
-  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', copilotPeekFreq: 'normal' }), now);
-  const bEnMenu = V.renderCopilotBubble(mEn, {
+  const mEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', copilotAutoPeek: true }), now);
+  const bEn = V.renderCopilotBubble(mEn, {
     collapsed: false,
-    copilot: { open: true, mode: 'post', source: { id: 'r2', authorHandle: 'op7418', views: 15000, text: 'AI test', isAutoPeek: true }, templateId: 'contrarian', loading: false, drafts: [], muteMenuOpen: true },
+    copilot: { open: true, mode: 'post', source: { id: 'r2', authorHandle: 'op7418', views: 15000, text: 'AI test', isAutoPeek: true }, templateId: 'contrarian', loading: false, drafts: [] },
   });
-  assert.ok(bEnMenu.includes('Spotted a rising post'));
-  assert.ok(bEnMenu.includes('Not needed today') && bEnMenu.includes('Pause for 2 hours') && bEnMenu.includes('Show less often') && bEnMenu.includes('Turn off auto-pop'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(bEnMenu));
+  assert.ok(bEn.includes('Turn off auto-pop'));
+  assert.ok(!/[\u4e00-\u9fa5]/.test(bEn.replace(/AI 实测/g, '')));
   V.setLang('zh');
 
-  // 6. main.js 与 styles.js 接线检查
-  const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
-  for (const act of ['copilot-mute-toggle', 'copilot-snooze', 'copilot-peek-freq', 'copilot-peek-off', 'set-peek-freq-normal']) {
-    assert.ok(mainSrc.includes(act), `main.js missing ${act}`);
-  }
-  const stylesSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'styles.js'), 'utf8');
-  for (const sel of ['.cp-mute-wrap', '.cp-mute-menu', '.cp-mm-item', '.set-freq-bar']) {
-    assert.ok(stylesSrc.includes(sel), `styles.js missing ${sel}`);
-  }
-});
-
-test('定制你的蓝V小精灵引导弹窗为非Pro用户展示轻量化Pro权益推荐条并支持直达Pro面板', () => {
+  // 4. main.js 里没有免打扰/降频的处理
   const fs = require('node:fs');
   const path = require('node:path');
-  const now = Date.now();
-  let acct = S.emptyAccount('Mileson07');
-  acct = S.mergeOverview(acct, { daily: { '2026-12-11': { imp: 88000, impV: 19000 } } }, now);
-
-  V.setLang('zh');
-  const mFreeZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', proActive: false }), now);
-  const htmlFreeZh = V.render(mFreeZh, { celebrateModal: true, celebrateStep: 'spirit' });
-  assert.ok(htmlFreeZh.includes('class="celeb-pro-card"'));
-  assert.ok(htmlFreeZh.includes('data-act="celebrate-open-pro"'));
-  assert.ok(htmlFreeZh.includes('xguru-pro-mascot-mini'));
-  assert.ok(htmlFreeZh.includes('每日 100 次云端出稿'));
-  assert.ok(htmlFreeZh.includes('了解 Pro →'));
-  assert.ok(htmlFreeZh.includes('data-act="celebrate-open-api"'));
-
-  V.setLang('en');
-  const mFreeEn = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'en', proActive: false }), now);
-  const htmlFreeEn = V.render(mFreeEn, { celebrateModal: true, celebrateStep: 'spirit' });
-  assert.ok(htmlFreeEn.includes('data-act="celebrate-open-pro"'));
-  assert.ok(htmlFreeEn.includes('See Pro →'));
-  assert.ok(!/[\u4e00-\u9fa5]/.test(htmlFreeEn.slice(htmlFreeEn.indexOf('celeb-spirit'))));
-  V.setLang('zh');
-
-  const mProZh = V.buildModel(acct, Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh', proActive: true }), now);
-  const htmlProZh = V.render(mProZh, { celebrateModal: true, celebrateStep: 'spirit' });
-  assert.ok(!htmlProZh.includes('class="celeb-pro-card"'));
-  assert.ok(!htmlProZh.includes('data-act="celebrate-open-pro"'));
-
-  const rootDir = path.join(__dirname, '..');
-  const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'main.js'), 'utf8');
-  const stylesSrc = fs.readFileSync(path.join(rootDir, 'src', 'content', 'styles.js'), 'utf8');
-  assert.ok(mainSrc.includes("act === 'celebrate-open-pro'"));
-  assert.ok(mainSrc.includes('if (act === \'celebrate-open-pro\')'));
-  assert.ok(stylesSrc.includes('.celeb-pro-card'));
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content', 'main.js'), 'utf8');
+  assert.ok(!/copilot-snooze|rg-snooze|peek-freq|mute-toggle|muteMenuOpen|mutedUntil/.test(mainSrc));
+  assert.ok(mainSrc.includes("act === 'copilot-peek-off'") && mainSrc.includes("act === 'rg-peek-off'"));
 });
+

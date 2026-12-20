@@ -25,8 +25,7 @@
   ],
   "host_permissions": [
     "https://x.com/*",
-    "https://twitter.com/*",
-    "https://xguru.org/*"
+    "https://twitter.com/*"
   ],
   "optional_host_permissions": [
     "https://api.openai.com/*",
@@ -88,7 +87,6 @@
         "src/core/parse.js",
         "src/core/estimate.js",
         "src/core/radar.js",
-        "src/core/benchmarks.js",
         "src/core/copilot.js",
         "src/core/ai-brain.js",
         "src/core/reply-guard.js",
